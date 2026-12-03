@@ -12,6 +12,7 @@ color = "#a7547e"
 style = "default"       # tongue shape: "default" (curved) or "linear" (straight)
 max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
 hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
+animation_ms = 180      # show/hide animation length in ms (0 = instant)
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 
 # Optional: make the mouth follow the character source through obs-websocket
@@ -68,6 +69,7 @@ pub struct Config {
     pub style: Style,
     pub max_length: u32,
     pub hide_when_near: u32,
+    pub animation_ms: u32,
     pub monitor_offset: [i32; 2],
     pub obs: ObsConfig,
 }
@@ -84,6 +86,7 @@ impl Default for Config {
             style: Style::Default,
             max_length: 0,
             hide_when_near: 6,
+            animation_ms: 180,
             monitor_offset: [0, 0],
             obs: ObsConfig::default(),
         }

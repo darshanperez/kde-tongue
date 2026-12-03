@@ -49,6 +49,7 @@ struct State {
     style: Style,
     max_length: u32,
     hide_when_near: u32,
+    animation_ms: u32,
     #[serde(skip)]
     monitor_offset: [i32; 2],
     /// `origin` from the config (used unless OBS provides one).
@@ -75,6 +76,7 @@ impl State {
             style: Style::Default,
             max_length: 0,
             hide_when_near: 0,
+            animation_ms: 0,
             monitor_offset: [0, 0],
             cfg_origin: [0, 0],
             obs_mouth: [0, 0],
@@ -94,6 +96,7 @@ impl State {
         self.style = cfg.style;
         self.max_length = cfg.max_length;
         self.hide_when_near = cfg.hide_when_near;
+        self.animation_ms = cfg.animation_ms;
         self.monitor_offset = cfg.monitor_offset;
         self.recompute_origin();
         *self != before
