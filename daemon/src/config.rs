@@ -13,6 +13,8 @@ style = "default"       # tongue shape: "default" (curved) or "linear" (straight
 max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
 hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
 animation_ms = 180      # show/hide animation length in ms (0 = instant)
+lag_ms = 40             # how far the tip trails the cursor on fast moves (0 = glued)
+wobble = true           # the tongue body sways a little after fast moves
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 
 # Optional: make the mouth follow the character source through obs-websocket
@@ -70,6 +72,8 @@ pub struct Config {
     pub max_length: u32,
     pub hide_when_near: u32,
     pub animation_ms: u32,
+    pub lag_ms: u32,
+    pub wobble: bool,
     pub monitor_offset: [i32; 2],
     pub obs: ObsConfig,
 }
@@ -87,6 +91,8 @@ impl Default for Config {
             max_length: 0,
             hide_when_near: 6,
             animation_ms: 180,
+            lag_ms: 40,
+            wobble: true,
             monitor_offset: [0, 0],
             obs: ObsConfig::default(),
         }

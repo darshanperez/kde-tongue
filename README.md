@@ -157,6 +157,8 @@ style = "default"       # tongue shape: "default" (curved) or "linear" (straight
 max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
 hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
 animation_ms = 180      # show/hide animation length in ms (0 = instant)
+lag_ms = 40             # how far the tip trails the cursor on fast moves (0 = glued)
+wobble = true           # the tongue body sways a little after fast moves
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 
 [obs]                   # optional, see Setup step 6
@@ -174,6 +176,12 @@ mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
   rejected and the previous style is kept.
 - `animation_ms`: on show the tongue grows out of the mouth along its path; on hide it
   pulls back in. Only runs during those frames, so there is no cost while idle.
+- `lag_ms`: the tip follows the cursor on a smooth spring. Small moves catch up almost
+  instantly (a few pixels); only big fast moves show it trailing, and it catches up
+  ~0.1 s after you stop. `0` keeps the tip exactly on the cursor.
+- `wobble`: after a fast move the tongue body sways slightly and settles. `false`
+  keeps the body rigid (the tip lag still applies).
+- Both only animate while something moves, then stop: no cost while idle.
 - `max_length` is measured along the tongue, so with the curve it cuts the path itself.
 - `monitor_offset`: with several monitors the cursor position is global. Set this to
   the recorded monitor's top-left corner (as in *System Settings → Display*).

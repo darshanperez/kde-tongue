@@ -50,6 +50,8 @@ struct State {
     max_length: u32,
     hide_when_near: u32,
     animation_ms: u32,
+    lag_ms: u32,
+    wobble: bool,
     #[serde(skip)]
     monitor_offset: [i32; 2],
     /// `origin` from the config (used unless OBS provides one).
@@ -77,6 +79,8 @@ impl State {
             max_length: 0,
             hide_when_near: 0,
             animation_ms: 0,
+            lag_ms: 0,
+            wobble: false,
             monitor_offset: [0, 0],
             cfg_origin: [0, 0],
             obs_mouth: [0, 0],
@@ -97,6 +101,8 @@ impl State {
         self.max_length = cfg.max_length;
         self.hide_when_near = cfg.hide_when_near;
         self.animation_ms = cfg.animation_ms;
+        self.lag_ms = cfg.lag_ms;
+        self.wobble = cfg.wobble;
         self.monitor_offset = cfg.monitor_offset;
         self.recompute_origin();
         *self != before

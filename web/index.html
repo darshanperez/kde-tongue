@@ -18,8 +18,8 @@
 <script>
 "use strict";
 // Draws a pixel-art tongue from the origin (mouth) to the cursor.
-// Redraws only when the daemon sends a new state. The only animation is show/hide,
-// which runs requestAnimationFrame for those few frames and then stops.
+// Redraws when the daemon sends a new state. Show/hide and the lag/wobble springs run
+// requestAnimationFrame only while something is moving, then stop (no idle cost).
 
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
@@ -33,6 +33,13 @@ function resize(newScale) {
   canvas.width = Math.ceil(window.innerWidth / scale);
   canvas.height = Math.ceil(window.innerHeight / scale);
   dirty = null;
+}
+
+// Resizes the canvas when the scale (or the Browser Source size) changes.
+function fit(s) {
+  if (s.scale !== scale || canvas.width !== Math.ceil(window.innerWidth / s.scale)) {
+    resize(s.scale);
+  }
 }
 
 function clearLast() {
@@ -77,8 +84,14 @@ function line(pts, x0, y0, x1, y1) {
 // straight above/below the mouth the tongue is a straight line.
 const CURVE = { handle: 0.4, sag: 0.35, lift: 0.35 };
 
-// Cubic Bézier segments [p0, p1, p2, p3], in grid units.
-function curveSegments(x0, y0, x1, y1) {
+// Keeps a point on the canvas, with room for the 5×5 brush. A Bézier never leaves the
+// area spanned by its control points, so clamping them keeps the tongue on screen.
+function onCanvas([x, y]) {
+  return [Math.min(Math.max(x, 2), canvas.width - 3), Math.min(Math.max(y, 2), canvas.height - 3)];
+}
+
+// Where the curve's two control points want to be, in grid units.
+function curveControls(x0, y0, x1, y1) {
   const dx = x1 - x0, dy = y1 - y0, ax = Math.abs(dx);
   // Dip: smaller as the cursor goes below the mouth (else the tongue bumps back up).
   const sag = Math.max(0, CURVE.sag * ax - Math.max(0, dy));
@@ -87,35 +100,28 @@ function curveSegments(x0, y0, x1, y1) {
   const above = Math.min(1, Math.max(0, -dy / (0.5 * ax || 1)));
   const lift = CURVE.lift * ax * above;
   const h = CURVE.handle * dx;
-  // A Bézier never leaves the area spanned by its control points, so keeping them
-  // on the canvas (with room for the 5×5 brush) keeps the whole tongue on screen.
-  const c = ([x, y]) => [
-    Math.min(Math.max(x, 2), canvas.width - 3),
-    Math.min(Math.max(y, 2), canvas.height - 3),
-  ];
-  return [[[x0, y0], c([x0 + h, y0 + sag]), c([x1 - h, y1 - lift]), [x1, y1]]];
+  return [onCanvas([x0 + h, y0 + sag]), onCanvas([x1 - h, y1 - lift])];
 }
 
-// Samples the curve to grid points; consecutive samples are joined with
-// Bresenham so the path has no gaps.
-function curvePoints(x0, y0, x1, y1) {
+// Samples the cubic Bézier (x0,y0) → b → c → (x1,y1) to grid points; consecutive
+// samples are joined with Bresenham so the path has no gaps.
+function curvePoints(x0, y0, x1, y1, [b, c]) {
+  const a = [x0, y0], d = [x1, y1];
   const pts = [];
   let px = x0, py = y0;
-  for (const [a, b, c, d] of curveSegments(x0, y0, x1, y1)) {
-    // Control polygon length >= arc length → steps of at most ~1 grid pixel.
-    const n = Math.max(1, Math.ceil(
-      Math.hypot(b[0] - a[0], b[1] - a[1]) +
-      Math.hypot(c[0] - b[0], c[1] - b[1]) +
-      Math.hypot(d[0] - c[0], d[1] - c[1])));
-    for (let i = 1; i <= n; i++) {
-      const t = i / n, u = 1 - t;
-      const k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t;
-      const qx = Math.round(k0 * a[0] + k1 * b[0] + k2 * c[0] + k3 * d[0]);
-      const qy = Math.round(k0 * a[1] + k1 * b[1] + k2 * c[1] + k3 * d[1]);
-      if (qx !== px || qy !== py) {
-        line(pts, px, py, qx, qy);
-        px = qx; py = qy;
-      }
+  // Control polygon length >= arc length → steps of at most ~1 grid pixel.
+  const n = Math.max(1, Math.ceil(
+    Math.hypot(b[0] - a[0], b[1] - a[1]) +
+    Math.hypot(c[0] - b[0], c[1] - b[1]) +
+    Math.hypot(d[0] - c[0], d[1] - c[1])));
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    const k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t;
+    const qx = Math.round(k0 * a[0] + k1 * b[0] + k2 * c[0] + k3 * d[0]);
+    const qy = Math.round(k0 * a[1] + k1 * b[1] + k2 * c[1] + k3 * d[1]);
+    if (qx !== px || qy !== py) {
+      line(pts, px, py, qx, qy);
+      px = qx; py = qy;
     }
   }
   if (pts.length === 0) pts.push([x0, y0]);
@@ -142,16 +148,15 @@ function pathLength(pts) {
   return len;
 }
 
-// `amount`: how much of the tongue is out, 0 (inside the mouth) … 1 (all the way).
-function draw(s, amount) {
-  if (s.scale !== scale || canvas.width !== Math.ceil(window.innerWidth / s.scale)) {
-    resize(s.scale);
-  }
+// Draws the tongue from the mouth to `tip` (grid units, may be fractional) with the
+// curve controls `ctrl`. `amount`: how much is out, 0 (in the mouth) … 1 (all of it).
+function draw(s, amount, tip, ctrl) {
+  fit(s);
   clearLast();
-  if (amount <= 0 || s.x === null || s.y === null) return;
+  if (amount <= 0 || !tip) return;
 
   const x0 = Math.floor(s.ox / scale), y0 = Math.floor(s.oy / scale);
-  const x1 = Math.floor(s.x / scale), y1 = Math.floor(s.y / scale);
+  const x1 = Math.round(tip[0]), y1 = Math.round(tip[1]);
 
   // Distances in tongue pixels.
   if (Math.hypot(x1 - x0, y1 - y0) < s.hide_when_near) return;
@@ -161,7 +166,7 @@ function draw(s, amount) {
     pts = [];
     line(pts, x0, y0, x1, y1);
   } else {
-    pts = curvePoints(x0, y0, x1, y1);
+    pts = curvePoints(x0, y0, x1, y1, (ctrl || curveControls(x0, y0, x1, y1)).map(onCanvas));
   }
   pts = truncate(pts, s.max_length);
   // Show/hide animation: only the part nearest the mouth is out.
@@ -180,6 +185,79 @@ function draw(s, amount) {
   dirty = [minX - 2, minY - 2, maxX + 3, maxY + 3];
 }
 
+// ---- Motion: lag + wobble ---------------------------------------------------------
+// The tip follows the cursor on a critically damped spring (no overshoot). Following
+// at speed v it trails by about v × lag_ms, so small moves are barely visible and only
+// big fast moves show the lag. With wobble on, the two curve controls follow their
+// targets on a soft underdamped spring, so the body sways a little and settles.
+// Everything runs only while something moves, then stops (no idle cost).
+
+const WOBBLE = { omega: 18, zeta: 0.45 }; // ~3 Hz, subtle overshoot
+const EPS = 0.05;                          // grid px (and grid px/s ÷ 10) to call it settled
+
+// Spring state, in grid units. `null` until the first cursor position.
+const sim = { tip: null, tipV: [0, 0], ctrl: null, ctrlV: [[0, 0], [0, 0]] };
+
+function cursorGrid(s) {
+  return s.x === null || s.y === null ? null : [s.x / scale, s.y / scale];
+}
+
+function ctrlTargets(s, tip) {
+  const x0 = Math.floor(s.ox / scale), y0 = Math.floor(s.oy / scale);
+  return curveControls(x0, y0, Math.round(tip[0]), Math.round(tip[1]));
+}
+
+// Jumps straight to the targets (first position, while hidden, or motion disabled).
+function snap(s) {
+  const tip = cursorGrid(s);
+  sim.tip = tip;
+  sim.tipV = [0, 0];
+  sim.ctrl = tip ? ctrlTargets(s, tip) : null;
+  sim.ctrlV = [[0, 0], [0, 0]];
+}
+
+function motionEnabled(s) {
+  return (s.lag_ms || 0) > 0 || !!s.wobble;
+}
+
+// One spring step for a 2D point. Returns true while not yet settled.
+function spring(pos, vel, target, omega, zeta, dt) {
+  for (let i = 0; i < 2; i++) {
+    const a = omega * omega * (target[i] - pos[i]) - 2 * zeta * omega * vel[i];
+    vel[i] += a * dt;
+    pos[i] += vel[i] * dt;
+  }
+  return Math.abs(target[0] - pos[0]) > EPS || Math.abs(target[1] - pos[1]) > EPS ||
+         Math.abs(vel[0]) > EPS * 10 || Math.abs(vel[1]) > EPS * 10;
+}
+
+// Advances the springs by dt seconds. Returns true while anything is still moving.
+function stepSim(s, dt) {
+  const target = cursorGrid(s);
+  if (!target) return false;
+  if (!sim.tip) snap(s);
+  let moving = false;
+  // Small fixed substeps keep the integration stable at any frame rate.
+  for (let left = dt; left > 1e-9; left -= 0.004) {
+    const h = Math.min(0.004, left);
+    if (s.lag_ms > 0) {
+      // Critically damped: trails by 2/ω seconds at constant speed → ω = 2 / lag.
+      moving = spring(sim.tip, sim.tipV, target, 2000 / s.lag_ms, 1, h) || moving;
+    } else {
+      sim.tip = target.slice();
+    }
+    const want = ctrlTargets(s, sim.tip);
+    if (s.wobble) {
+      moving = spring(sim.ctrl[0], sim.ctrlV[0], want[0], WOBBLE.omega, WOBBLE.zeta, h) || moving;
+      moving = spring(sim.ctrl[1], sim.ctrlV[1], want[1], WOBBLE.omega, WOBBLE.zeta, h) || moving;
+    } else {
+      sim.ctrl = want;
+    }
+  }
+  if (!moving) snap(s); // settled: land exactly on the targets
+  return moving;
+}
+
 // ---- Show/hide animation -------------------------------------------------------
 // Showing: the tongue grows out of the mouth along its path (ease-out).
 // Hiding: it pulls back into the mouth (ease-in). Toggling mid-way reverses from
@@ -189,40 +267,68 @@ let last = null;      // latest state from the daemon
 let shown = 0;        // current amount out, 0…1
 let target = null;    // 0 or 1; null until the first state (no animation on connect)
 let anim = null;      // { from, to, start, ms } while animating
+let moving = false;   // springs still settling
 let raf = 0;
+let lastFrame = 0;
+
+function render() {
+  draw(last, shown, sim.tip, last.style === "linear" ? null : sim.ctrl);
+}
+
+function kick() {
+  if (!raf) {
+    lastFrame = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+}
 
 function onState(s) {
+  fit(s); // the springs work in grid units, so the scale must be known first
+  const prev = last;
   last = s;
   const t = s.visible ? 1 : 0;
   if (target === null) {
     target = shown = t;
   } else if (t !== target) {
     target = t;
+    if (t === 1 && shown === 0) snap(s); // come out straight toward the cursor
     const ms = (s.animation_ms || 0) * Math.abs(t - shown);
     if (ms > 0) {
       anim = { from: shown, to: t, start: performance.now(), ms };
-      if (!raf) raf = requestAnimationFrame(frame);
     } else {
       anim = null;
       shown = t;
     }
   }
-  if (!anim) draw(s, shown); // while animating, the next frame draws the latest state
+
+  const origin = !prev || prev.ox !== s.ox || prev.oy !== s.oy || prev.scale !== s.scale;
+  if (!motionEnabled(s) || shown === 0 || !sim.tip || origin) {
+    snap(s); // nothing to animate, or the mouth itself jumped
+    moving = false;
+  } else {
+    moving = true;
+  }
+
+  if (anim || moving) kick();
+  else render();
 }
 
 function frame(now) {
   raf = 0;
-  if (!anim) return;
-  const k = Math.min(1, (now - anim.start) / anim.ms);
-  const e = anim.to > anim.from ? 1 - (1 - k) ** 3 : k ** 3;
-  shown = anim.from + (anim.to - anim.from) * e;
-  draw(last, shown);
-  if (k < 1) {
-    raf = requestAnimationFrame(frame);
-  } else {
-    shown = anim.to;
-    anim = null; // done: back to drawing only on new messages
+  const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+  lastFrame = now;
+  if (anim) {
+    const k = Math.min(1, (now - anim.start) / anim.ms);
+    const e = anim.to > anim.from ? 1 - (1 - k) ** 3 : k ** 3;
+    shown = anim.from + (anim.to - anim.from) * e;
+    if (k >= 1) {
+      shown = anim.to;
+      anim = null;
+    }
   }
+  if (moving) moving = stepSim(last, dt);
+  render();
+  if (anim || moving) raf = requestAnimationFrame(frame); // else: idle until next message
 }
 
 function connect() {
@@ -231,7 +337,9 @@ function connect() {
   ws.onclose = () => {
     clearLast();
     anim = null;
+    moving = false;
     target = null; // the first state after reconnecting is shown without animation
+    sim.tip = null;
     setTimeout(connect, 1000); // daemon restarted or not running yet
   };
 }
