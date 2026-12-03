@@ -73,12 +73,74 @@ position in canvas pixels. Easiest way:
 
 Or set it by hand: `tongue origin <x> <y>`, or edit `origin` in the config.
 
+### 5. Start automatically (optional)
+
+A systemd user service is included in `systemd/tongue.service`. It starts the daemon
+when you log in to Plasma and restarts it if it crashes.
+
+```sh
+# from the repo root, after `cargo build --release`
+install -Dm755 daemon/target/release/tongue ~/.local/bin/tongue
+install -Dm644 systemd/tongue.service ~/.config/systemd/user/tongue.service
+systemctl --user daemon-reload
+systemctl --user enable --now tongue
+```
+
+| Task | Command |
+|---|---|
+| Status | `systemctl --user status tongue` |
+| Logs (live) | `journalctl --user -u tongue -f` |
+| Restart (e.g. after an update) | `systemctl --user restart tongue` |
+| Stop until next login | `systemctl --user stop tongue` |
+| Don't start at login anymore | `systemctl --user disable --now tongue` |
+
+**Updating:** rebuild, copy the binary again with the `install -Dm755 …` line above,
+then `systemctl --user restart tongue`.
+
+Don't run `./target/release/tongue` by hand while the service is running: only one
+daemon can own the D-Bus name and the port.
+
+### 6. Make the mouth follow the character (optional, obs-websocket)
+
+With this on, the daemon asks OBS where the character source is, so the tongue keeps
+coming out of the mouth when you move, resize, crop or rotate the character, and
+switches back to `origin` in scenes where the character isn't present.
+
+1. In OBS: *Tools → WebSocket Server Settings* → tick **Enable WebSocket server**.
+   Note the **Server Port** (default `4455`); keep *Enable Authentication* on and click
+   *Show Connect Info* to copy the **password**.
+2. Add this to `~/.config/tongue/config.toml` (at the end of the file):
+
+   ```toml
+   [obs]
+   enabled = true
+   url = "ws://127.0.0.1:4455"   # port from step 1
+   password = "…"                # password from step 1
+   source = "Veadotube"          # exact name of the character source in OBS
+   mouth = [128, 180]            # set in step 3
+   ```
+
+   The daemon picks it up right away and logs `obs: connected, following source …`.
+3. Set the mouth: open *Fullscreen Projector (Preview)* as in step 4, hover over the
+   mouth and press **`Meta+Ctrl+O`**. While connected to OBS, this saves `mouth` in the
+   **character's own pixels** (instead of `origin`), so it stays right wherever the
+   character goes.
+
+Notes:
+
+- The character source must be directly in the scene (not inside a group or nested
+  scene), and its *Bounding Box Type* must be **No bounds** (*Edit Transform*).
+- If OBS is closed, the daemon uses `origin` and quietly retries every 5 seconds.
+- Your password is stored in the config file in plain text; it only gives access to
+  OBS on this computer.
+- To turn it off, set `enabled = false`.
+
 ## Shortcuts
 
 | Shortcut | Action |
 |---|---|
 | `Meta+Ctrl+L` | show / hide the tongue |
-| `Meta+Ctrl+O` | set the origin to the current cursor position (saved) |
+| `Meta+Ctrl+O` | set the origin to the current cursor position (saved); with `[obs]` on, sets `mouth` instead |
 
 Rebind them in *System Settings → Keyboard → Shortcuts → KWin* ("Tongue: …").
 
@@ -95,6 +157,13 @@ style = "default"       # tongue shape: "default" (curved) or "linear" (straight
 max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
 hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
+
+[obs]                   # optional, see Setup step 6
+enabled = false
+url = "ws://127.0.0.1:4455"
+password = ""
+source = "Veadotube"    # exact name of the character source in OBS
+mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
 ```
 
 - `scale` is purely a style choice: bigger = chunkier pixels and a thicker tongue
@@ -122,7 +191,7 @@ Service `dev.tongue.Daemon`, object `/dev/tongue`, interface `dev.tongue.Daemon`
 |---|---|
 | `SetCursor(dd)` | global cursor position (doubles: KWin's QML `DBusCall` sends JS numbers as `d`) |
 | `Toggle()` | show / hide the tongue |
-| `Calibrate()` | set the origin to the last cursor position and save it |
+| `Calibrate()` | set the origin (or the OBS `mouth`) to the last cursor position and save it |
 
 ```sh
 busctl --user call dev.tongue.Daemon /dev/tongue dev.tongue.Daemon Toggle
@@ -146,6 +215,14 @@ a change to it only takes effect after logging out and back in.
 Uninstall: `kpackagetool6 --type=KWin/Script -r tongue`.
 
 Script errors: `journalctl --user -f | grep -i -E 'kwin|qml'`.
+
+### Tests
+
+```sh
+cd daemon && cargo test
+```
+
+Covers the OBS transform math (alignment, scale, crop, rotation, inverse).
 
 ### Testing without the mouse
 

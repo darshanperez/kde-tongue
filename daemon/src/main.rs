@@ -7,6 +7,7 @@
 //! latest value, so a slow client skips stale positions instead of queueing them.
 
 mod config;
+mod obs;
 
 use std::{net::SocketAddr, time::Duration};
 
@@ -50,6 +51,15 @@ struct State {
     hide_when_near: u32,
     #[serde(skip)]
     monitor_offset: [i32; 2],
+    /// `origin` from the config (used unless OBS provides one).
+    #[serde(skip)]
+    cfg_origin: [i32; 2],
+    /// `[obs] mouth`, in the character source's own pixels.
+    #[serde(skip)]
+    obs_mouth: [i32; 2],
+    /// Character source transform from obs-websocket, when connected and found.
+    #[serde(skip)]
+    obs_item: Option<obs::ItemTransform>,
 }
 
 impl State {
@@ -66,6 +76,9 @@ impl State {
             max_length: 0,
             hide_when_near: 0,
             monitor_offset: [0, 0],
+            cfg_origin: [0, 0],
+            obs_mouth: [0, 0],
+            obs_item: None,
         };
         s.apply(cfg);
         s
@@ -74,15 +87,37 @@ impl State {
     /// Copies the config into the state. Returns whether anything changed.
     fn apply(&mut self, cfg: &Config) -> bool {
         let before = self.clone();
-        self.ox = cfg.origin[0];
-        self.oy = cfg.origin[1];
+        self.cfg_origin = cfg.origin;
+        self.obs_mouth = cfg.obs.mouth;
         self.scale = if cfg.scale > 0.0 { cfg.scale } else { 1.0 };
         self.color.clone_from(&cfg.color);
         self.style = cfg.style;
         self.max_length = cfg.max_length;
         self.hide_when_near = cfg.hide_when_near;
         self.monitor_offset = cfg.monitor_offset;
+        self.recompute_origin();
         *self != before
+    }
+
+    /// The origin is the mouth mapped through the OBS transform when available,
+    /// otherwise the config origin.
+    fn recompute_origin(&mut self) {
+        [self.ox, self.oy] = match &self.obs_item {
+            Some(t) => {
+                let [x, y] = t.to_canvas([f64::from(self.obs_mouth[0]), f64::from(self.obs_mouth[1])]);
+                [x.round() as i32, y.round() as i32]
+            }
+            None => self.cfg_origin,
+        };
+    }
+}
+
+fn obs_conn(cfg: &Config) -> obs::ObsConn {
+    obs::ObsConn {
+        enabled: cfg.obs.enabled,
+        url: cfg.obs.url.clone(),
+        password: cfg.obs.password.clone(),
+        source: cfg.obs.source.clone(),
     }
 }
 
@@ -113,18 +148,31 @@ impl Daemon {
     }
 
     /// Sets the origin to the current cursor position and saves it to the config.
+    /// When following an OBS source, saves the mouth in the source's pixels instead.
     #[zbus(name = "Calibrate")]
     fn calibrate(&self) {
-        let (Some(x), Some(y)) = ({
+        let (Some(x), Some(y), item) = ({
             let s = self.tx.borrow();
-            (s.x, s.y)
+            (s.x, s.y, s.obs_item.clone())
         }) else {
             eprintln!("tongue: calibrate ignored, no cursor position yet");
             return;
         };
+        if let Some(mouth) = item.and_then(|t| t.to_source([f64::from(x), f64::from(y)])) {
+            let [mx, my] = mouth.map(|v| v.round() as i32);
+            self.tx.send_modify(|s| {
+                s.obs_mouth = [mx, my];
+                s.recompute_origin();
+            });
+            match config::save_mouth(mx, my) {
+                Ok(()) => eprintln!("tongue: obs mouth set to [{mx}, {my}] (source pixels)"),
+                Err(e) => eprintln!("tongue: obs mouth set to [{mx}, {my}] but not saved: {e}"),
+            }
+            return;
+        }
         self.tx.send_modify(|s| {
-            s.ox = x;
-            s.oy = y;
+            s.cfg_origin = [x, y];
+            s.recompute_origin();
         });
         match config::save_origin(x, y) {
             Ok(()) => eprintln!("tongue: origin set to [{x}, {y}]"),
@@ -168,7 +216,7 @@ async fn ws_client(mut socket: WebSocket, mut rx: watch::Receiver<State>) {
 }
 
 /// Reloads the config whenever the file changes (inotify, no polling).
-async fn watch_config(tx: watch::Sender<State>, port: u16) {
+async fn watch_config(tx: watch::Sender<State>, obs_tx: watch::Sender<obs::ObsConn>, port: u16) {
     let path = config::path();
     let Some(dir) = path.parent().map(|d| d.to_path_buf()) else { return };
     let _ = std::fs::create_dir_all(&dir);
@@ -203,6 +251,12 @@ async fn watch_config(tx: watch::Sender<State>, port: u16) {
                 if cfg.port != port {
                     eprintln!("tongue: port change needs a restart");
                 }
+                let conn = obs_conn(&cfg);
+                obs_tx.send_if_modified(|c| {
+                    let changed = *c != conn;
+                    *c = conn;
+                    changed
+                });
                 if tx.send_if_modified(|s| s.apply(&cfg)) {
                     eprintln!("tongue: config reloaded");
                 }
@@ -232,7 +286,9 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .await?;
 
-    tokio::spawn(watch_config(tx, cfg.port));
+    let (obs_tx, obs_rx) = watch::channel(obs_conn(&cfg));
+    tokio::spawn(obs::run(obs_rx, tx.clone()));
+    tokio::spawn(watch_config(tx, obs_tx, cfg.port));
 
     let app = Router::new()
         .route("/", get(index))

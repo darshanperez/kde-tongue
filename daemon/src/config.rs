@@ -13,6 +13,15 @@ style = "default"       # tongue shape: "default" (curved) or "linear" (straight
 max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
 hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
+
+# Optional: make the mouth follow the character source through obs-websocket
+# (OBS → Tools → WebSocket Server Settings). See the README.
+[obs]
+enabled = false
+url = "ws://127.0.0.1:4455"
+password = ""
+source = "Veadotube"    # exact name of the character source in OBS
+mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
 "##;
 
 /// Tongue shape.
@@ -26,6 +35,29 @@ pub enum Style {
     Linear,
 }
 
+/// `[obs]` table: follow the character source through obs-websocket.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ObsConfig {
+    pub enabled: bool,
+    pub url: String,
+    pub password: String,
+    pub source: String,
+    pub mouth: [i32; 2],
+}
+
+impl Default for ObsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: "ws://127.0.0.1:4455".into(),
+            password: String::new(),
+            source: "Veadotube".into(),
+            mouth: [128, 180],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -37,6 +69,7 @@ pub struct Config {
     pub max_length: u32,
     pub hide_when_near: u32,
     pub monitor_offset: [i32; 2],
+    pub obs: ObsConfig,
 }
 
 impl Default for Config {
@@ -52,6 +85,7 @@ impl Default for Config {
             max_length: 0,
             hide_when_near: 6,
             monitor_offset: [0, 0],
+            obs: ObsConfig::default(),
         }
     }
 }
@@ -100,6 +134,16 @@ pub fn load_or_create() -> Config {
 
 /// Sets `origin` in the config file, keeping comments and formatting.
 pub fn save_origin(x: i32, y: i32) -> Result<(), String> {
+    save_point(None, "origin", x, y)
+}
+
+/// Sets `[obs] mouth` in the config file, keeping comments and formatting.
+pub fn save_mouth(x: i32, y: i32) -> Result<(), String> {
+    save_point(Some("obs"), "mouth", x, y)
+}
+
+/// Sets `[table.]key = [x, y]`, keeping comments and formatting.
+fn save_point(table: Option<&str>, key: &str, x: i32, y: i32) -> Result<(), String> {
     let path = path();
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -110,17 +154,25 @@ pub fn save_origin(x: i32, y: i32) -> Result<(), String> {
         .parse()
         .map_err(|e| format!("invalid {}: {e}", path.display()))?;
 
-    let mut origin = toml_edit::Array::new();
-    origin.push(i64::from(x));
-    origin.push(i64::from(y));
-    match doc.get_mut("origin").and_then(|i| i.as_value_mut()) {
+    let mut point = toml_edit::Array::new();
+    point.push(i64::from(x));
+    point.push(i64::from(y));
+    let parent: &mut toml_edit::Table = match table {
+        None => doc.as_table_mut(),
+        Some(name) => doc
+            .entry(name)
+            .or_insert(toml_edit::table())
+            .as_table_mut()
+            .ok_or_else(|| format!("`{name}` in {} is not a table", path.display()))?,
+    };
+    match parent.get_mut(key).and_then(|i| i.as_value_mut()) {
         // Replace the value but keep the trailing comment.
         Some(v) => {
             let decor = v.decor().clone();
-            *v = toml_edit::Value::Array(origin);
+            *v = toml_edit::Value::Array(point);
             *v.decor_mut() = decor;
         }
-        None => doc["origin"] = toml_edit::value(origin),
+        None => parent[key] = toml_edit::value(point),
     }
 
     if let Some(dir) = path.parent() {

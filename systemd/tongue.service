@@ -1,0 +1,13 @@
+# systemd user service for the tongue daemon. See README → "Start automatically".
+[Unit]
+Description=kde-tongue daemon (pixel-art tongue overlay for OBS)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/tongue
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
