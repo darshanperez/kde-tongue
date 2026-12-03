@@ -25,7 +25,7 @@ const INDEX_HTML: &str = include_str!("../../web/index.html");
 
 const DEFAULT_CONFIG: &str = r##"# tongue configuration
 port = 7878
-scale = 2               # 1 art pixel = scale×scale screen pixels
+scale = 2               # 1 art pixel = scale×scale screen pixels (fractional ok, e.g. 1.5)
 origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
 color = "#a7547e"
 "##;
@@ -34,7 +34,7 @@ color = "#a7547e"
 #[serde(default)]
 struct Config {
     port: u16,
-    scale: u32,
+    scale: f64,
     origin: [i32; 2],
     color: String,
 }
@@ -45,7 +45,7 @@ impl Default for Config {
         // `#[serde(default)]` that would recurse into `default()` forever.)
         Self {
             port: 7878,
-            scale: 2,
+            scale: 2.0,
             origin: [1750, 880],
             color: "#a7547e".into(),
         }
@@ -61,7 +61,7 @@ struct State {
     ox: i32,
     oy: i32,
     visible: bool,
-    scale: u32,
+    scale: f64,
     color: String,
 }
 
@@ -163,7 +163,7 @@ async fn ws_client(mut socket: WebSocket, mut rx: watch::Receiver<State>) {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = load_config();
-    let scale = cfg.scale.max(1);
+    let scale = if cfg.scale > 0.0 { cfg.scale } else { 1.0 };
 
     let (tx, rx) = watch::channel(State {
         x: None,

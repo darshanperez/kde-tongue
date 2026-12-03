@@ -1,8 +1,15 @@
-# tongue
+# kde-tongue
 
 A pixel-art tongue that points at the mouse cursor, as an OBS source (see `CLAUDE.md`).
 
 Tested on: KWin/Plasma 6.8.3 (Wayland), OBS 33.0.3 (native), Rust 1.100.
+
+```sh
+git clone git@github.com:darshanperez/kde-tongue.git
+cd kde-tongue
+```
+
+License: GPL-3.0 (see `LICENSE`).
 
 ## Phase 0 — Proof of concept
 
@@ -73,7 +80,7 @@ Created with defaults on first run:
 
 ```toml
 port = 7878
-scale = 2               # 1 art pixel = scale×scale screen pixels
+scale = 2               # 1 art pixel = scale×scale screen pixels (fractional ok, e.g. 1.5)
 origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
 color = "#a7547e"
 ```

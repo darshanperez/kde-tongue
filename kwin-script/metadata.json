@@ -5,7 +5,7 @@
         "Description": "Sends the cursor position to the tongue daemon over D-Bus (~60 Hz, only when it changes)",
         "EnabledByDefault": false,
         "Id": "tongue",
-        "License": "MIT",
+        "License": "GPL-3.0",
         "Name": "Tongue (cursor → D-Bus)",
         "Version": "0.1"
     },
