@@ -24,7 +24,7 @@ use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 use zbus::{connection, interface};
 
-use config::Config;
+use config::{Config, Style};
 
 const INDEX_HTML: &str = include_str!("../../web/index.html");
 
@@ -45,6 +45,7 @@ struct State {
     visible: bool,
     scale: f64,
     color: String,
+    style: Style,
     max_length: u32,
     hide_when_near: u32,
     #[serde(skip)]
@@ -61,6 +62,7 @@ impl State {
             visible: true,
             scale: 1.0,
             color: String::new(),
+            style: Style::Default,
             max_length: 0,
             hide_when_near: 0,
             monitor_offset: [0, 0],
@@ -76,6 +78,7 @@ impl State {
         self.oy = cfg.origin[1];
         self.scale = if cfg.scale > 0.0 { cfg.scale } else { 1.0 };
         self.color.clone_from(&cfg.color);
+        self.style = cfg.style;
         self.max_length = cfg.max_length;
         self.hide_when_near = cfg.hide_when_near;
         self.monitor_offset = cfg.monitor_offset;

@@ -91,6 +91,7 @@ port = 7878             # needs a restart
 scale = 3               # size of one tongue pixel, in screen pixels (fractional ok)
 origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
 color = "#a7547e"
+style = "default"       # tongue shape: "default" (curved) or "linear" (straight)
 max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
 hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
@@ -98,6 +99,10 @@ monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 
 - `scale` is purely a style choice: bigger = chunkier pixels and a thicker tongue
   (the brush is always 5×5 tongue pixels).
+- `style`: `"default"` is a smooth S curve (one cubic Bézier) that dips below the
+  mouth and arches over the cursor; `"linear"` is a straight line. An unknown value is
+  rejected and the previous style is kept.
+- `max_length` is measured along the tongue, so with the curve it cuts the path itself.
 - `monitor_offset`: with several monitors the cursor position is global. Set this to
   the recorded monitor's top-left corner (as in *System Settings → Display*).
 
@@ -149,3 +154,7 @@ busctl --user call dev.tongue.Daemon /dev/tongue dev.tongue.Daemon SetCursor dd 
 busctl --user call org.kde.kglobalaccel /component/kwin \
   org.kde.kglobalaccel.Component invokeShortcut s "Tongue: Set Origin"
 ```
+
+## Fun
+
+Want to see something funny? This repo has a branch called `fun`,if you check out the "`curves`" commit and compile it, take a look at how the tongue turned out hehe.
