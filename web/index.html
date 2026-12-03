@@ -1,0 +1,101 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>tongue</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    image-rendering: pixelated;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+// Draws a pixel-art tongue from the origin (mouth) to the cursor.
+// Redraws only when the daemon sends a new state; no animation loop.
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+
+let scale = 0;        // art pixel size in screen pixels (from the daemon)
+let dirty = null;     // [x0, y0, x1, y1] area painted last time, in art pixels
+
+function resize(newScale) {
+  scale = newScale;
+  // Canvas in art pixels; CSS stretches it to the full Browser Source size.
+  canvas.width = Math.ceil(window.innerWidth / scale);
+  canvas.height = Math.ceil(window.innerHeight / scale);
+  dirty = null;
+}
+
+function clearLast() {
+  if (dirty) {
+    ctx.clearRect(dirty[0], dirty[1], dirty[2] - dirty[0], dirty[3] - dirty[1]);
+    dirty = null;
+  }
+}
+
+// 5×5 round brush as 3 rects:   .###.
+//                               #####
+//                               #####
+//                               #####
+//                               .###.
+function stamp(x, y) {
+  ctx.rect(x - 1, y - 2, 3, 1);
+  ctx.rect(x - 2, y - 1, 5, 3);
+  ctx.rect(x - 1, y + 2, 3, 1);
+}
+
+function draw(s) {
+  if (s.scale !== scale || canvas.width !== Math.ceil(window.innerWidth / s.scale)) {
+    resize(s.scale);
+  }
+  clearLast();
+  if (!s.visible || s.x === null || s.y === null) return;
+
+  let x0 = Math.floor(s.ox / scale), y0 = Math.floor(s.oy / scale);
+  const x1 = Math.floor(s.x / scale), y1 = Math.floor(s.y / scale);
+
+  ctx.fillStyle = s.color;
+  ctx.beginPath();
+
+  // Bresenham, integers only.
+  const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    stamp(x0, y0);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+  ctx.fill();
+
+  dirty = [
+    Math.min(x0, Math.floor(s.ox / scale)) - 2,
+    Math.min(y0, Math.floor(s.oy / scale)) - 2,
+    Math.max(x0, Math.floor(s.ox / scale)) + 3,
+    Math.max(y0, Math.floor(s.oy / scale)) + 3,
+  ];
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (e) => draw(JSON.parse(e.data));
+  ws.onclose = () => {
+    clearLast();
+    setTimeout(connect, 1000); // daemon restarted or not running yet
+  };
+}
+
+connect();
+</script>
+</body>
+</html>

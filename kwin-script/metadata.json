@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [{ "Name": "tongue" }],
+        "Description": "Sends the cursor position to the tongue daemon over D-Bus (~60 Hz, only when it changes)",
+        "EnabledByDefault": false,
+        "Id": "tongue",
+        "License": "MIT",
+        "Name": "Tongue (cursor → D-Bus)",
+        "Version": "0.1"
+    },
+    "X-Plasma-API": "declarativescript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

@@ -1,0 +1,14 @@
+# Claude Code local files
+.claude/
+CLAUDE.md
+
+# Rust build output
+target/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.directory
+.DS_Store
