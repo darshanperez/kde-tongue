@@ -160,6 +160,7 @@ animation_ms = 180      # show/hide animation length in ms (0 = instant)
 lag_ms = 40             # how far the tip trails the cursor on fast moves (0 = glued)
 wobble = true           # the tongue body sways a little after fast moves
 wobble_strength = 0.5   # bounce: 0.0 = sways without bouncing … 1.0 = bouncy
+smooth = 1.0            # how softly the body follows: 1.0 = soft … 0.0 = instant
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 
 [obs]                   # optional, see Setup step 6
@@ -185,7 +186,11 @@ mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
 - `wobble_strength` (0.0–1.0): how much it bounces back and forth before settling.
   `1.0` ≈ 4 swings, `0.5` (default) ≈ 2, `0.0` = it still trails softly but never
   bounces.
-- Both only animate while something moves, then stop: no cost while idle.
+- `smooth` (0.0–1.0): how softly the tongue body follows the tip. With `1.0` the
+  curve trails behind on fast moves and settles in ~0.6 s; `0.25` ≈ 0.1 s; `0.0` makes
+  the shape follow instantly. For the most direct feel use `lag_ms = 0` and `smooth = 0`
+  (or `wobble = false`).
+- They only animate while something moves, then stop: no cost while idle.
 - `max_length` is measured along the tongue, so with the curve it cuts the path itself.
 - `monitor_offset`: with several monitors the cursor position is global. Set this to
   the recorded monitor's top-left corner (as in *System Settings → Display*).

@@ -53,6 +53,7 @@ struct State {
     lag_ms: u32,
     wobble: bool,
     wobble_strength: f64,
+    smooth: f64,
     #[serde(skip)]
     monitor_offset: [i32; 2],
     /// `origin` from the config (used unless OBS provides one).
@@ -83,6 +84,7 @@ impl State {
             lag_ms: 0,
             wobble: false,
             wobble_strength: 0.5,
+            smooth: 1.0,
             monitor_offset: [0, 0],
             cfg_origin: [0, 0],
             obs_mouth: [0, 0],
@@ -106,6 +108,7 @@ impl State {
         self.lag_ms = cfg.lag_ms;
         self.wobble = cfg.wobble;
         self.wobble_strength = cfg.wobble_strength.clamp(0.0, 1.0);
+        self.smooth = cfg.smooth.clamp(0.0, 1.0);
         self.monitor_offset = cfg.monitor_offset;
         self.recompute_origin();
         *self != before

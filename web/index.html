@@ -195,6 +195,16 @@ function draw(s, amount, tip, ctrl) {
 // Body spring: ~3 Hz. `wobble_strength` (0…1) sets the damping ratio:
 // 1 → ζ 0.45 (bouncy, ~20 % overshoot), 0.5 → ζ ~0.72 (~4 %), 0 → ζ 1 (no bounce).
 const WOBBLE = { omega: 18, zetaBouncy: 0.45 };
+// `smooth` (0…1) sets how fast the body follows: ω = 18 / smooth. 1 = soft (default),
+// lower = tighter, 0 = the curve shape follows the tip instantly (no body spring).
+// Above this ω the 4 ms integration step gets unstable; it's instant anyway.
+const MAX_BODY_OMEGA = 250;
+function bodyOmega(s) {
+  const k = Math.min(1, Math.max(0, s.smooth ?? 1));
+  const w = k > 0 ? WOBBLE.omega / k : Infinity;
+  return w <= MAX_BODY_OMEGA ? w : 0; // 0 = no body spring
+}
+
 function wobbleZeta(s) {
   const k = Math.min(1, Math.max(0, s.wobble_strength ?? 0.5));
   return 1 - (1 - WOBBLE.zetaBouncy) * k;
@@ -223,7 +233,7 @@ function snap(s) {
 }
 
 function motionEnabled(s) {
-  return (s.lag_ms || 0) > 0 || !!s.wobble;
+  return (s.lag_ms || 0) > 0 || (!!s.wobble && bodyOmega(s) > 0);
 }
 
 // One spring step for a 2D point. Returns true while not yet settled.
@@ -253,10 +263,11 @@ function stepSim(s, dt) {
       sim.tip = target.slice();
     }
     const want = ctrlTargets(s, sim.tip);
-    if (s.wobble) {
+    const w = s.wobble ? bodyOmega(s) : 0;
+    if (w > 0) {
       const z = wobbleZeta(s);
-      moving = spring(sim.ctrl[0], sim.ctrlV[0], want[0], WOBBLE.omega, z, h) || moving;
-      moving = spring(sim.ctrl[1], sim.ctrlV[1], want[1], WOBBLE.omega, z, h) || moving;
+      moving = spring(sim.ctrl[0], sim.ctrlV[0], want[0], w, z, h) || moving;
+      moving = spring(sim.ctrl[1], sim.ctrlV[1], want[1], w, z, h) || moving;
     } else {
       sim.ctrl = want;
     }

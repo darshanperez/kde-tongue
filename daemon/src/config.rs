@@ -16,6 +16,7 @@ animation_ms = 180      # show/hide animation length in ms (0 = instant)
 lag_ms = 40             # how far the tip trails the cursor on fast moves (0 = glued)
 wobble = true           # the tongue body sways a little after fast moves
 wobble_strength = 0.5   # bounce: 0.0 = sways without bouncing … 1.0 = bouncy
+smooth = 1.0            # how softly the body follows: 1.0 = soft … 0.0 = instant
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 
 # Optional: make the mouth follow the character source through obs-websocket
@@ -76,6 +77,7 @@ pub struct Config {
     pub lag_ms: u32,
     pub wobble: bool,
     pub wobble_strength: f64,
+    pub smooth: f64,
     pub monitor_offset: [i32; 2],
     pub obs: ObsConfig,
 }
@@ -96,6 +98,7 @@ impl Default for Config {
             lag_ms: 40,
             wobble: true,
             wobble_strength: 0.5,
+            smooth: 1.0,
             monitor_offset: [0, 0],
             obs: ObsConfig::default(),
         }
