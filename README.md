@@ -11,6 +11,8 @@ cd kde-tongue
 
 License: GPL-3.0 (see `LICENSE`).
 
+> Note, this repository contains code and text generated with the help of AI
+
 ## Phase 0 — Proof of concept
 
 ### 1. Build and run the daemon
