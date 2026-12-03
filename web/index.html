@@ -52,6 +52,84 @@ function stamp(x, y) {
   ctx.rect(x - 1, y + 2, 3, 1);
 }
 
+// Appends the grid points of a Bresenham line (integers only) to `pts`,
+// without repeating the start point if it is already the last one.
+function line(pts, x0, y0, x1, y1) {
+  const last = pts[pts.length - 1];
+  if (!last || last[0] !== x0 || last[1] !== y0) pts.push([x0, y0]);
+  const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  while (x0 !== x1 || y0 !== y1) {
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+    pts.push([x0, y0]);
+  }
+}
+
+// Shape of the "default" curve, as fractions of the origin→cursor offset:
+// it leaves the mouth going down (sag), runs mostly vertically through a middle
+// point (mid, vert, lean) and reaches the cursor horizontally (hook).
+const CURVE = { mid: 0.62, sag: 0.6, vert: 0.55, vertDown: 0.35, lean: 0.05, minMid: 0.2, hook: 0.3 };
+
+// Two cubic Bézier segments [p0, p1, p2, p3], in grid units.
+function curveSegments(x0, y0, x1, y1) {
+  const dx = x1 - x0, dy = y1 - y0;
+  const mx = x0 + dx * CURVE.mid, my = (y0 + y1) / 2;
+  // Dip below the mouth: 0 when the cursor is straight above/below, and smaller as the
+  // cursor goes below the mouth (otherwise the tongue bumps back up). Continuous in dy.
+  const sag = Math.max(0, CURVE.sag * Math.abs(dx) - Math.max(0, dy));
+  // Going down, a softer vertical middle (ty → 0 at dy = 0 either way, so no jump).
+  let tx = dx * CURVE.lean, ty = dy * (dy < 0 ? CURVE.vert : CURVE.vertDown);
+  // Near the mouth's height the middle tangent gets tiny and the joint looks like a
+  // kink: stretch it (same direction) to a minimum length.
+  const tl = Math.hypot(tx, ty), minT = CURVE.minMid * Math.hypot(dx, dy);
+  if (tl > 0 && tl < minT) { tx *= minT / tl; ty *= minT / tl; }
+  const h = dx * CURVE.hook;
+  return [
+    [[x0, y0], [x0, y0 + sag], [mx - tx, my - ty], [mx, my]],
+    [[mx, my], [mx + tx, my + ty], [x1 - h, y1], [x1, y1]],
+  ];
+}
+
+// Samples the curve to grid points; consecutive samples are joined with
+// Bresenham so the path has no gaps.
+function curvePoints(x0, y0, x1, y1) {
+  const pts = [];
+  let px = x0, py = y0;
+  for (const [a, b, c, d] of curveSegments(x0, y0, x1, y1)) {
+    // Control polygon length >= arc length → steps of at most ~1 grid pixel.
+    const n = Math.max(1, Math.ceil(
+      Math.hypot(b[0] - a[0], b[1] - a[1]) +
+      Math.hypot(c[0] - b[0], c[1] - b[1]) +
+      Math.hypot(d[0] - c[0], d[1] - c[1])));
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, u = 1 - t;
+      const k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t;
+      const qx = Math.round(k0 * a[0] + k1 * b[0] + k2 * c[0] + k3 * d[0]);
+      const qy = Math.round(k0 * a[1] + k1 * b[1] + k2 * c[1] + k3 * d[1]);
+      if (qx !== px || qy !== py) {
+        line(pts, px, py, qx, qy);
+        px = qx; py = qy;
+      }
+    }
+  }
+  if (pts.length === 0) pts.push([x0, y0]);
+  return pts;
+}
+
+// Cuts the path after `max` tongue pixels of length (0 = no limit).
+function truncate(pts, max) {
+  if (max <= 0) return pts;
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) {
+    len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (len > max) return pts.slice(0, i);
+  }
+  return pts;
+}
+
 function draw(s) {
   if (s.scale !== scale || canvas.width !== Math.ceil(window.innerWidth / s.scale)) {
     resize(s.scale);
@@ -59,40 +137,32 @@ function draw(s) {
   clearLast();
   if (!s.visible || s.x === null || s.y === null) return;
 
-  let x0 = Math.floor(s.ox / scale), y0 = Math.floor(s.oy / scale);
-  let x1 = Math.floor(s.x / scale), y1 = Math.floor(s.y / scale);
+  const x0 = Math.floor(s.ox / scale), y0 = Math.floor(s.oy / scale);
+  const x1 = Math.floor(s.x / scale), y1 = Math.floor(s.y / scale);
 
   // Distances in tongue pixels.
-  const len = Math.hypot(x1 - x0, y1 - y0);
-  if (len < s.hide_when_near) return;
-  if (s.max_length > 0 && len > s.max_length) {
-    const k = s.max_length / len;
-    x1 = x0 + Math.round((x1 - x0) * k);
-    y1 = y0 + Math.round((y1 - y0) * k);
+  if (Math.hypot(x1 - x0, y1 - y0) < s.hide_when_near) return;
+
+  let pts;
+  if (s.style === "linear") {
+    pts = [];
+    line(pts, x0, y0, x1, y1);
+  } else {
+    pts = curvePoints(x0, y0, x1, y1);
   }
+  pts = truncate(pts, s.max_length);
 
   ctx.fillStyle = s.color;
   ctx.beginPath();
-
-  // Bresenham, integers only.
-  const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-  const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-  let err = dx + dy;
-  for (;;) {
-    stamp(x0, y0);
-    if (x0 === x1 && y0 === y1) break;
-    const e2 = 2 * err;
-    if (e2 >= dy) { err += dy; x0 += sx; }
-    if (e2 <= dx) { err += dx; y0 += sy; }
+  let minX = x0, minY = y0, maxX = x0, maxY = y0;
+  for (const [x, y] of pts) {
+    stamp(x, y);
+    if (x < minX) minX = x; else if (x > maxX) maxX = x;
+    if (y < minY) minY = y; else if (y > maxY) maxY = y;
   }
   ctx.fill();
 
-  dirty = [
-    Math.min(x0, Math.floor(s.ox / scale)) - 2,
-    Math.min(y0, Math.floor(s.oy / scale)) - 2,
-    Math.max(x0, Math.floor(s.ox / scale)) + 3,
-    Math.max(y0, Math.floor(s.oy / scale)) + 3,
-  ];
+  dirty = [minX - 2, minY - 2, maxX + 3, maxY + 3];
 }
 
 function connect() {

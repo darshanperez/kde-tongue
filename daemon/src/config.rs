@@ -2,17 +2,29 @@
 
 use std::path::PathBuf;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_CONFIG: &str = r##"# tongue configuration (changes are picked up live, no restart needed)
 port = 7878             # needs a restart
 scale = 3               # size of one tongue pixel, in screen pixels (fractional ok)
 origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
 color = "#a7547e"
+style = "default"       # tongue shape: "default" (curved) or "linear" (straight)
 max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
 hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 "##;
+
+/// Tongue shape.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    /// Curved: hangs down from the mouth, then hooks into the cursor.
+    #[default]
+    Default,
+    /// Straight line from the mouth to the cursor.
+    Linear,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -21,6 +33,7 @@ pub struct Config {
     pub scale: f64,
     pub origin: [i32; 2],
     pub color: String,
+    pub style: Style,
     pub max_length: u32,
     pub hide_when_near: u32,
     pub monitor_offset: [i32; 2],
@@ -35,6 +48,7 @@ impl Default for Config {
             scale: 3.0,
             origin: [1750, 880],
             color: "#a7547e".into(),
+            style: Style::Default,
             max_length: 0,
             hide_when_near: 6,
             monitor_offset: [0, 0],
