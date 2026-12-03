@@ -2,11 +2,13 @@
 //!
 //! KWin script --D-Bus--> this daemon --WebSocket--> OBS Browser Source (web/index.html).
 //!
-//! State lives in a `tokio::sync::watch` channel: D-Bus calls update it, and every
-//! WebSocket client is woken only when it changes. `watch` keeps just the latest value,
-//! so a slow client skips stale positions instead of queueing them.
+//! State lives in a `tokio::sync::watch` channel: D-Bus calls and config reloads update
+//! it, and every WebSocket client is woken only when it changes. `watch` keeps just the
+//! latest value, so a slow client skips stale positions instead of queueing them.
 
-use std::{net::SocketAddr, path::PathBuf};
+mod config;
+
+use std::{net::SocketAddr, time::Duration};
 
 use axum::{
     Router,
@@ -17,45 +19,25 @@ use axum::{
     response::{Html, IntoResponse},
     routing::get,
 };
-use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
+use notify::{EventKind, RecursiveMode, Watcher};
+use serde::Serialize;
+use tokio::sync::{mpsc, watch};
 use zbus::{connection, interface};
+
+use config::Config;
 
 const INDEX_HTML: &str = include_str!("../../web/index.html");
 
-const DEFAULT_CONFIG: &str = r##"# tongue configuration
-port = 7878
-scale = 3               # size of one tongue pixel, in screen pixels (fractional ok)
-origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
-color = "#a7547e"
-"##;
-
-#[derive(Debug, Deserialize)]
-#[serde(default)]
-struct Config {
-    port: u16,
-    scale: f64,
-    origin: [i32; 2],
-    color: String,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        // Keep in sync with DEFAULT_CONFIG. (Not parsed from it: with
-        // `#[serde(default)]` that would recurse into `default()` forever.)
-        Self {
-            port: 7878,
-            scale: 3.0,
-            origin: [1750, 880],
-            color: "#a7547e".into(),
-        }
-    }
-}
+const USAGE: &str = "\
+usage:
+  tongue                 run the daemon
+  tongue origin <x> <y>  set the origin in the config file (a running daemon picks it up)
+  tongue help            show this help";
 
 /// What is pushed to the page, serialized as JSON.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct State {
-    /// Cursor position; `None` until the first `SetCursor` arrives.
+    /// Cursor position in OBS canvas coordinates; `None` until the first `SetCursor`.
     x: Option<i32>,
     y: Option<i32>,
     ox: i32,
@@ -63,37 +45,41 @@ struct State {
     visible: bool,
     scale: f64,
     color: String,
+    max_length: u32,
+    hide_when_near: u32,
+    #[serde(skip)]
+    monitor_offset: [i32; 2],
 }
 
-fn config_path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .expect("neither XDG_CONFIG_HOME nor HOME is set");
-    base.join("tongue").join("config.toml")
-}
+impl State {
+    fn new(cfg: &Config) -> Self {
+        let mut s = State {
+            x: None,
+            y: None,
+            ox: 0,
+            oy: 0,
+            visible: true,
+            scale: 1.0,
+            color: String::new(),
+            max_length: 0,
+            hide_when_near: 0,
+            monitor_offset: [0, 0],
+        };
+        s.apply(cfg);
+        s
+    }
 
-/// Loads the config, writing the default file first if it doesn't exist.
-fn load_config() -> Config {
-    let path = config_path();
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match toml::from_str(&text) {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                eprintln!("tongue: invalid {}: {e}; using defaults", path.display());
-                Config::default()
-            }
-        },
-        Err(_) => {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            match std::fs::write(&path, DEFAULT_CONFIG) {
-                Ok(()) => eprintln!("tongue: wrote default config to {}", path.display()),
-                Err(e) => eprintln!("tongue: could not write {}: {e}", path.display()),
-            }
-            Config::default()
-        }
+    /// Copies the config into the state. Returns whether anything changed.
+    fn apply(&mut self, cfg: &Config) -> bool {
+        let before = self.clone();
+        self.ox = cfg.origin[0];
+        self.oy = cfg.origin[1];
+        self.scale = if cfg.scale > 0.0 { cfg.scale } else { 1.0 };
+        self.color.clone_from(&cfg.color);
+        self.max_length = cfg.max_length;
+        self.hide_when_near = cfg.hide_when_near;
+        self.monitor_offset = cfg.monitor_offset;
+        *self != before
     }
 }
 
@@ -103,11 +89,13 @@ struct Daemon {
 
 #[interface(name = "dev.tongue.Daemon")]
 impl Daemon {
-    /// Takes doubles because KWin's QML `DBusCall` marshals JS numbers as `d`.
+    /// Global cursor position. Takes doubles because KWin's QML `DBusCall` marshals
+    /// JS numbers as `d`.
     #[zbus(name = "SetCursor")]
     fn set_cursor(&self, x: f64, y: f64) {
-        let (x, y) = (Some(x.round() as i32), Some(y.round() as i32));
         self.tx.send_if_modified(|s| {
+            let x = Some(x.round() as i32 - s.monitor_offset[0]);
+            let y = Some(y.round() as i32 - s.monitor_offset[1]);
             let changed = s.x != x || s.y != y;
             s.x = x;
             s.y = y;
@@ -118,11 +106,27 @@ impl Daemon {
     #[zbus(name = "Toggle")]
     fn toggle(&self) {
         self.tx.send_modify(|s| s.visible = !s.visible);
+        eprintln!("tongue: {}", if self.tx.borrow().visible { "shown" } else { "hidden" });
     }
 
+    /// Sets the origin to the current cursor position and saves it to the config.
     #[zbus(name = "Calibrate")]
     fn calibrate(&self) {
-        eprintln!("tongue: calibrate (not implemented yet)");
+        let (Some(x), Some(y)) = ({
+            let s = self.tx.borrow();
+            (s.x, s.y)
+        }) else {
+            eprintln!("tongue: calibrate ignored, no cursor position yet");
+            return;
+        };
+        self.tx.send_modify(|s| {
+            s.ox = x;
+            s.oy = y;
+        });
+        match config::save_origin(x, y) {
+            Ok(()) => eprintln!("tongue: origin set to [{x}, {y}]"),
+            Err(e) => eprintln!("tongue: origin set to [{x}, {y}] but not saved: {e}"),
+        }
     }
 }
 
@@ -160,26 +164,72 @@ async fn ws_client(mut socket: WebSocket, mut rx: watch::Receiver<State>) {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cfg = load_config();
-    let scale = if cfg.scale > 0.0 { cfg.scale } else { 1.0 };
+/// Reloads the config whenever the file changes (inotify, no polling).
+async fn watch_config(tx: watch::Sender<State>, port: u16) {
+    let path = config::path();
+    let Some(dir) = path.parent().map(|d| d.to_path_buf()) else { return };
+    let _ = std::fs::create_dir_all(&dir);
 
-    let (tx, rx) = watch::channel(State {
-        x: None,
-        y: None,
-        ox: cfg.origin[0],
-        oy: cfg.origin[1],
-        visible: true,
-        scale,
-        color: cfg.color,
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res {
+            // Our own reads produce Access events; ignore them to avoid a loop.
+            let relevant = !matches!(ev.kind, EventKind::Access(_))
+                && ev.paths.iter().any(|p| p.file_name() == Some("config.toml".as_ref()));
+            if relevant {
+                let _ = ev_tx.send(());
+            }
+        }
     });
+    // Watch the directory, not the file: editors often save by replacing the file.
+    let mut watcher = match watcher {
+        Ok(w) => w,
+        Err(e) => return eprintln!("tongue: config live reload disabled: {e}"),
+    };
+    if let Err(e) = watcher.watch(&dir, RecursiveMode::NonRecursive) {
+        return eprintln!("tongue: config live reload disabled: {e}");
+    }
+
+    while ev_rx.recv().await.is_some() {
+        // Editors emit several events per save; wait for them to settle.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while ev_rx.try_recv().is_ok() {}
+
+        match config::read() {
+            Ok(Some(cfg)) => {
+                if cfg.port != port {
+                    eprintln!("tongue: port change needs a restart");
+                }
+                if tx.send_if_modified(|s| s.apply(&cfg)) {
+                    eprintln!("tongue: config reloaded");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("tongue: {e}; keeping previous config"),
+        }
+    }
+}
+
+fn cli_origin(args: &[String]) -> Result<(), String> {
+    let [x, y] = args else { return Err(USAGE.into()) };
+    let x: i32 = x.parse().map_err(|_| format!("invalid x: {x}"))?;
+    let y: i32 = y.parse().map_err(|_| format!("invalid y: {y}"))?;
+    config::save_origin(x, y)?;
+    println!("origin set to [{x}, {y}] in {}", config::path().display());
+    Ok(())
+}
+
+async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = config::load_or_create();
+    let (tx, rx) = watch::channel(State::new(&cfg));
 
     let _dbus = connection::Builder::session()?
         .name("dev.tongue.Daemon")?
-        .serve_at("/dev/tongue", Daemon { tx })?
+        .serve_at("/dev/tongue", Daemon { tx: tx.clone() })?
         .build()
         .await?;
+
+    tokio::spawn(watch_config(tx, cfg.port));
 
     let app = Router::new()
         .route("/", get(index))
@@ -196,4 +246,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ = tokio::signal::ctrl_c() => {}
     }
     Ok(())
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => run_daemon().await,
+        Some("origin") => cli_origin(&args[1..]).map_err(Into::into),
+        Some("help" | "-h" | "--help") => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        Some(other) => Err(format!("unknown command: {other}\n{USAGE}").into()),
+    }
 }
