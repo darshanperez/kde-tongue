@@ -82,7 +82,7 @@ Created with defaults on first run:
 
 ```toml
 port = 7878
-scale = 4               # size of one tongue pixel, in screen pixels (fractional ok)
+scale = 3               # size of one tongue pixel, in screen pixels (fractional ok)
 origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
 color = "#a7547e"
 ```
