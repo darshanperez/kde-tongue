@@ -25,7 +25,7 @@ const INDEX_HTML: &str = include_str!("../../web/index.html");
 
 const DEFAULT_CONFIG: &str = r##"# tongue configuration
 port = 7878
-scale = 2               # 1 art pixel = scale×scale screen pixels (fractional ok, e.g. 1.5)
+scale = 4               # size of one tongue pixel, in screen pixels (fractional ok)
 origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
 color = "#a7547e"
 "##;
@@ -45,7 +45,7 @@ impl Default for Config {
         // `#[serde(default)]` that would recurse into `default()` forever.)
         Self {
             port: 7878,
-            scale: 2.0,
+            scale: 4.0,
             origin: [1750, 880],
             color: "#a7547e".into(),
         }

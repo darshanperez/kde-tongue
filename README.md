@@ -82,7 +82,7 @@ Created with defaults on first run:
 
 ```toml
 port = 7878
-scale = 2               # 1 art pixel = scale×scale screen pixels (fractional ok, e.g. 1.5)
+scale = 4               # size of one tongue pixel, in screen pixels (fractional ok)
 origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
 color = "#a7547e"
 ```
@@ -93,7 +93,8 @@ Restart the daemon after editing it (hot reload comes in Phase 2).
 is the mouth's position in OBS canvas pixels. In OBS, right-click the Veadotube source →
 *Transform → Edit Transform* and read *Position* (top-left corner, if the alignment is
 top-left). Then `origin = position + mouth position inside the 256×256 art × 2`.
-Use even numbers so the tongue lines up with the character's pixel grid.
+`scale` is purely a style choice: bigger = chunkier pixels and a thicker tongue
+(the brush is always 5×5 tongue pixels).
 
 ### 3. Add the Browser Source in OBS
 
