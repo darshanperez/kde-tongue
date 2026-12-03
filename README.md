@@ -159,6 +159,7 @@ hide_when_near = 6      # hide when the cursor is within N tongue pixels of the 
 animation_ms = 180      # show/hide animation length in ms (0 = instant)
 lag_ms = 40             # how far the tip trails the cursor on fast moves (0 = glued)
 wobble = true           # the tongue body sways a little after fast moves
+wobble_strength = 0.5   # bounce: 0.0 = sways without bouncing … 1.0 = bouncy
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
 
 [obs]                   # optional, see Setup step 6
@@ -181,6 +182,9 @@ mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
   ~0.1 s after you stop. `0` keeps the tip exactly on the cursor.
 - `wobble`: after a fast move the tongue body sways slightly and settles. `false`
   keeps the body rigid (the tip lag still applies).
+- `wobble_strength` (0.0–1.0): how much it bounces back and forth before settling.
+  `1.0` ≈ 4 swings, `0.5` (default) ≈ 2, `0.0` = it still trails softly but never
+  bounces.
 - Both only animate while something moves, then stop: no cost while idle.
 - `max_length` is measured along the tongue, so with the curve it cuts the path itself.
 - `monitor_offset`: with several monitors the cursor position is global. Set this to

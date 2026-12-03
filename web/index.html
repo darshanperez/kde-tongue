@@ -192,7 +192,13 @@ function draw(s, amount, tip, ctrl) {
 // targets on a soft underdamped spring, so the body sways a little and settles.
 // Everything runs only while something moves, then stops (no idle cost).
 
-const WOBBLE = { omega: 18, zeta: 0.45 }; // ~3 Hz, subtle overshoot
+// Body spring: ~3 Hz. `wobble_strength` (0…1) sets the damping ratio:
+// 1 → ζ 0.45 (bouncy, ~20 % overshoot), 0.5 → ζ ~0.72 (~4 %), 0 → ζ 1 (no bounce).
+const WOBBLE = { omega: 18, zetaBouncy: 0.45 };
+function wobbleZeta(s) {
+  const k = Math.min(1, Math.max(0, s.wobble_strength ?? 0.5));
+  return 1 - (1 - WOBBLE.zetaBouncy) * k;
+}
 const EPS = 0.05;                          // grid px (and grid px/s ÷ 10) to call it settled
 
 // Spring state, in grid units. `null` until the first cursor position.
@@ -248,8 +254,9 @@ function stepSim(s, dt) {
     }
     const want = ctrlTargets(s, sim.tip);
     if (s.wobble) {
-      moving = spring(sim.ctrl[0], sim.ctrlV[0], want[0], WOBBLE.omega, WOBBLE.zeta, h) || moving;
-      moving = spring(sim.ctrl[1], sim.ctrlV[1], want[1], WOBBLE.omega, WOBBLE.zeta, h) || moving;
+      const z = wobbleZeta(s);
+      moving = spring(sim.ctrl[0], sim.ctrlV[0], want[0], WOBBLE.omega, z, h) || moving;
+      moving = spring(sim.ctrl[1], sim.ctrlV[1], want[1], WOBBLE.omega, z, h) || moving;
     } else {
       sim.ctrl = want;
     }
