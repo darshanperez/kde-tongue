@@ -4,29 +4,107 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_CONFIG: &str = r##"# tongue configuration (changes are picked up live, no restart needed)
-port = 7878             # needs a restart
-scale = 3               # size of one tongue pixel, in screen pixels (fractional ok)
-origin = [1750, 880]    # screen / OBS canvas coordinates of the character's mouth
-color = "#a7547e"
-style = "default"       # tongue shape: "default" (curved) or "linear" (straight)
-max_length = 0          # max tongue length in tongue pixels (0 = unlimited)
-hide_when_near = 6      # hide when the cursor is within N tongue pixels of the origin
-animation_ms = 180      # show/hide animation length in ms (0 = instant)
-lag_ms = 40             # how far the tip trails the cursor on fast moves (0 = glued)
-wobble = true           # the tongue body sways a little after fast moves
-wobble_strength = 0.5   # bounce: 0.0 = sways without bouncing … 1.0 = bouncy
-smooth = 1.0            # how softly the body follows: 1.0 = soft … 0.0 = instant
-monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
+pub const DEFAULT_CONFIG: &str = r##"# tongue configuration
+#
+# Changes are applied live while the daemon is running (except `port`).
+# Delete a line to go back to its default value.
 
-# Optional: make the mouth follow the character source through obs-websocket
-# (OBS → Tools → WebSocket Server Settings). See the README.
+# ---------------------------------------------------------------------------
+# Page
+# ---------------------------------------------------------------------------
+
+# Port of the local page that OBS shows as a Browser Source:
+# http://127.0.0.1:<port>/
+# Changing it needs a daemon restart and the new URL in OBS.
+port = 7878
+
+# ---------------------------------------------------------------------------
+# Look
+# ---------------------------------------------------------------------------
+
+# Size of one tongue pixel, in screen pixels. Bigger = chunkier pixels and a
+# thicker tongue (the brush is always 5x5 tongue pixels). Decimals are allowed.
+scale = 3
+
+# Tongue color.
+color = "#a7547e"
+
+# Tongue shape:
+#   "default"  smooth S curve: dips below the mouth and arches over the cursor
+#   "linear"   straight line from the mouth to the cursor
+style = "default"
+
+# ---------------------------------------------------------------------------
+# Position
+# ---------------------------------------------------------------------------
+
+# Where the tongue starts (the character's mouth), in OBS canvas pixels.
+# Easiest: show an OBS Fullscreen Projector (Preview), hover the mouth and press
+# Meta+Ctrl+O, or run `tongue origin <x> <y>`.
+# Not used while [obs] (below) is connected and finds the character.
+origin = [1750, 880]
+
+# With several monitors: top-left corner of the recorded monitor in global
+# coordinates (System Settings -> Display). Keep [0, 0] with a single monitor.
+monitor_offset = [0, 0]
+
+# Maximum tongue length in tongue pixels, measured along the tongue.
+# 0 = unlimited.
+max_length = 0
+
+# Hide the tongue while the cursor is closer than this to the mouth
+# (in tongue pixels).
+hide_when_near = 6
+
+# ---------------------------------------------------------------------------
+# Motion
+# ---------------------------------------------------------------------------
+
+# Show/hide animation (Meta+Ctrl+L): the tongue grows out of the mouth and
+# pulls back in. Length in milliseconds; 0 = instant.
+animation_ms = 180
+
+# How far the tip trails the cursor on fast moves. Small moves catch up almost
+# instantly; big fast moves trail a bit and catch up ~0.1 s after stopping.
+# 0 = the tip stays exactly on the cursor.
+lag_ms = 40
+
+# Let the tongue body sway behind the tip on fast moves.
+# false = rigid body (then wobble_strength and smooth do nothing).
+wobble = true
+
+# How much the body bounces back and forth before settling:
+# 1.0 = about 4 swings, 0.5 = about 2, 0.0 = it trails softly but never bounces.
+wobble_strength = 0.5
+
+# How softly the body follows the tip:
+# 1.0 = soft (settles in ~0.6 s), 0.25 = ~0.1 s, 0.0 = instant.
+smooth = 1.0
+
+# ---------------------------------------------------------------------------
+# OBS (optional)
+# ---------------------------------------------------------------------------
+# Make the mouth follow the character source in OBS through obs-websocket
+# (OBS -> Tools -> WebSocket Server Settings). See the README.
 [obs]
+
+# Turn it on or off.
 enabled = false
+
+# Address of the OBS WebSocket server (OBS's default port is 4455).
 url = "ws://127.0.0.1:4455"
+
+# Password from "Show Connect Info" in OBS. Stored here in plain text; it only
+# gives access to OBS on this computer.
 password = ""
-source = "Veadotube"    # exact name of the character source in OBS
-mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
+
+# Exact name of the character source in OBS. It must be directly in the scene
+# (not in a group) and use "No bounds" as its Bounding Box Type.
+source = "Veadotube"
+
+# Mouth position in the source's own pixels.
+# While connected, Meta+Ctrl+O sets it for you.
+mouth = [128, 180]
 "##;
 
 /// Tongue shape.
@@ -41,7 +119,7 @@ pub enum Style {
 }
 
 /// `[obs]` table: follow the character source through obs-websocket.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ObsConfig {
     pub enabled: bool,
@@ -63,7 +141,7 @@ impl Default for ObsConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub port: u16,
@@ -165,9 +243,16 @@ fn save_point(table: Option<&str>, key: &str, x: i32, y: i32) -> Result<(), Stri
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_CONFIG.to_owned(),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e| format!("invalid {}: {e}", path.display()))?;
+    let text = set_point(&text, table, key, x, y).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Returns `text` with `[table.]key = [x, y]`, keeping comments and formatting.
+fn set_point(text: &str, table: Option<&str>, key: &str, x: i32, y: i32) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("invalid TOML: {e}"))?;
 
     let mut point = toml_edit::Array::new();
     point.push(i64::from(x));
@@ -178,10 +263,11 @@ fn save_point(table: Option<&str>, key: &str, x: i32, y: i32) -> Result<(), Stri
             .entry(name)
             .or_insert(toml_edit::table())
             .as_table_mut()
-            .ok_or_else(|| format!("`{name}` in {} is not a table", path.display()))?,
+            .ok_or_else(|| format!("`{name}` is not a table"))?,
     };
     match parent.get_mut(key).and_then(|i| i.as_value_mut()) {
-        // Replace the value but keep the trailing comment.
+        // Replace the value but keep its decoration (e.g. a trailing comment). Comments
+        // on the lines above belong to the key, so they are kept too.
         Some(v) => {
             let decor = v.decor().clone();
             *v = toml_edit::Value::Array(point);
@@ -189,10 +275,28 @@ fn save_point(table: Option<&str>, key: &str, x: i32, y: i32) -> Result<(), Stri
         }
         None => parent[key] = toml_edit::value(point),
     }
+    Ok(doc.to_string())
+}
 
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The documented template written on first run must match the built-in defaults.
+    #[test]
+    fn default_config_file_matches_defaults() {
+        let parsed: Config = toml::from_str(DEFAULT_CONFIG).expect("template parses");
+        assert_eq!(parsed, Config::default());
     }
-    std::fs::write(&path, doc.to_string())
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+
+    /// Saving the origin / OBS mouth changes only that value and keeps every comment.
+    #[test]
+    fn set_point_keeps_comments() {
+        let text = set_point(DEFAULT_CONFIG, None, "origin", 1, 2).unwrap();
+        let text = set_point(&text, Some("obs"), "mouth", 3, 4).unwrap();
+        let expected = DEFAULT_CONFIG
+            .replace("origin = [1750, 880]", "origin = [1, 2]")
+            .replace("mouth = [128, 180]", "mouth = [3, 4]");
+        assert_eq!(text, expected);
+    }
 }

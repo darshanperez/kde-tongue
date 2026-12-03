@@ -146,7 +146,8 @@ Rebind them in *System Settings → Keyboard → Shortcuts → KWin* ("Tongue: �
 
 ## Configuration — `~/.config/tongue/config.toml`
 
-Created with defaults on first run. **Changes apply live** (except `port`).
+Created with defaults on first run, with every setting explained in a comment above
+it. **Changes apply live** (except `port`). Summary:
 
 ```toml
 port = 7878             # needs a restart
