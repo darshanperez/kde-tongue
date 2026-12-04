@@ -1,8 +1,8 @@
 import QtQuick
 import org.kde.kwin as KWin
 
-// Sends the cursor position to the `tongue` daemon over D-Bus, and registers the
-// global shortcuts.
+// Sends the cursor position and the focused window (for auto_hide_windows) to the
+// `tongue` daemon over D-Bus, and registers the global shortcuts.
 //
 // Zero-cost-when-idle throttle: the Timer is only started when the cursor
 // moves; when it fires (16 ms later) it reads the LATEST position and sends
@@ -27,6 +27,58 @@ Item {
         path: "/dev/tongue"
         dbusInterface: "dev.tongue.Daemon"
         method: "Toggle"
+    }
+
+    KWin.DBusCall {
+        id: setWindow
+        service: "dev.tongue.Daemon"
+        path: "/dev/tongue"
+        dbusInterface: "dev.tongue.Daemon"
+        method: "SetActiveWindow"
+    }
+
+    // Reports the focused window's class and title ("" when nothing is focused).
+    function sendWindow(w) {
+        setWindow.arguments = [w ? String(w.resourceClass) : "", w ? String(w.caption) : ""];
+        setWindow.call();
+        sendGeometry(w);
+    }
+
+    KWin.DBusCall {
+        id: setGeometry
+        service: "dev.tongue.Daemon"
+        path: "/dev/tongue"
+        dbusInterface: "dev.tongue.Daemon"
+        method: "SetWindowGeometry"
+    }
+
+    // Content area of the focused window (games that capture the mouse pin it at its
+    // center). Plain JS numbers → sent as doubles, matching SetWindowGeometry(dddd).
+    function sendGeometry(w) {
+        const g = w ? w.clientGeometry : null;
+        setGeometry.arguments = g ? [g.x + 0, g.y + 0, g.width + 0, g.height + 0] : [0, 0, 0, 0];
+        setGeometry.call();
+    }
+
+    Component.onCompleted: sendWindow(KWin.Workspace.activeWindow)
+
+    Connections {
+        target: KWin.Workspace
+        function onWindowActivated(window) {
+            root.sendWindow(window);
+        }
+    }
+
+    // Games change their title (e.g. Minecraft menus vs. worlds): report that too.
+    Connections {
+        target: KWin.Workspace.activeWindow
+        ignoreUnknownSignals: true
+        function onCaptionChanged() {
+            root.sendWindow(KWin.Workspace.activeWindow);
+        }
+        function onFrameGeometryChanged() {
+            root.sendGeometry(KWin.Workspace.activeWindow);
+        }
     }
 
     KWin.DBusCall {

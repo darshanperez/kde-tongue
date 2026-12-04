@@ -82,6 +82,24 @@ wobble_strength = 0.5
 smooth = 1.0
 
 # ---------------------------------------------------------------------------
+# Windows
+# ---------------------------------------------------------------------------
+
+# Hide the tongue automatically while one of these windows is focused, e.g. games
+# that capture the mouse. Each entry is matched against the window's class and
+# title, ignoring case; part of the name is enough.
+# Run `tongue window` to see the names of a window.
+# Example: auto_hide_windows = ["minecraft", "hytale"]
+auto_hide_windows = []
+
+# Like auto_hide_windows, but the tongue only hides while the window hides the
+# mouse cursor: e.g. in Minecraft it shows in menus and the inventory, and hides
+# while you play. Matched the same way. Works with games that run through XWayland
+# (most games, and everything under Proton).
+# Example: dynamic_windows = ["minecraft"]
+dynamic_windows = []
+
+# ---------------------------------------------------------------------------
 # OBS (optional)
 # ---------------------------------------------------------------------------
 # Make the mouth follow the character source in OBS through obs-websocket
@@ -105,6 +123,15 @@ source = "Veadotube"
 # Mouth position in the source's own pixels.
 # While connected, Meta+Ctrl+O sets it for you.
 mouth = [128, 180]
+
+# Hide the mouse cursor in the stream while the tongue is visible. It comes back
+# when the tongue hides (also when it auto-hides in a window listed above), when
+# this is set to false, and when the daemon stops.
+hide_cursor = true
+
+# OBS sources whose cursor is hidden: the captures that show your screen or games.
+# Their "Show cursor" option is switched off and back on.
+cursor_sources = ["Screen Capture (PipeWire)"]
 "##;
 
 /// Tongue shape.
@@ -127,6 +154,8 @@ pub struct ObsConfig {
     pub password: String,
     pub source: String,
     pub mouth: [i32; 2],
+    pub hide_cursor: bool,
+    pub cursor_sources: Vec<String>,
 }
 
 impl Default for ObsConfig {
@@ -137,6 +166,8 @@ impl Default for ObsConfig {
             password: String::new(),
             source: "Veadotube".into(),
             mouth: [128, 180],
+            hide_cursor: true,
+            cursor_sources: vec!["Screen Capture (PipeWire)".into()],
         }
     }
 }
@@ -156,6 +187,8 @@ pub struct Config {
     pub wobble: bool,
     pub wobble_strength: f64,
     pub smooth: f64,
+    pub auto_hide_windows: Vec<String>,
+    pub dynamic_windows: Vec<String>,
     pub monitor_offset: [i32; 2],
     pub obs: ObsConfig,
 }
@@ -177,6 +210,8 @@ impl Default for Config {
             wobble: true,
             wobble_strength: 0.5,
             smooth: 1.0,
+            auto_hide_windows: Vec::new(),
+            dynamic_windows: Vec::new(),
             monitor_offset: [0, 0],
             obs: ObsConfig::default(),
         }

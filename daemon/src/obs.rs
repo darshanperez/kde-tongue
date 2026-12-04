@@ -4,8 +4,15 @@
 //! The mouth is stored in the source's own pixels (`[obs] mouth`), and mapped to OBS
 //! canvas coordinates through the scene item's position, alignment, scale, crop and
 //! rotation. Disabled by default; costs nothing when disabled.
+//!
+//! It also hides the mouse cursor in the stream while the tongue is shown, by switching
+//! the "Show cursor" option (`ShowCursor`) of the configured capture sources, and puts
+//! it back when the tongue hides, on reconnect / settings change, and on shutdown.
 
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    time::Duration,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use futures_util::{SinkExt, StreamExt};
@@ -24,6 +31,8 @@ pub struct ObsConn {
     pub url: String,
     pub password: String,
     pub source: String,
+    pub hide_cursor: bool,
+    pub cursor_sources: Vec<String>,
 }
 
 // obs-websocket event subscription bits: Scenes | SceneItems | SceneItemTransformChanged.
@@ -123,27 +132,52 @@ impl ItemTransform {
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// Runs forever: (re)connects while enabled, follows the source, and clears the
-/// OBS transform (back to the config origin) when disconnected or disabled.
-pub async fn run(mut conn_rx: watch::Receiver<ObsConn>, tx: watch::Sender<State>) {
+/// Why a connected session ended without an error.
+enum End {
+    /// Settings changed: reconnect with the new ones.
+    Reconnect,
+    /// The daemon is stopping.
+    Shutdown,
+}
+
+/// Runs until shutdown: (re)connects while enabled, follows the source, and hides the
+/// cursor while the tongue is shown. Clears the OBS transform (back to the config
+/// origin) when disconnected or disabled.
+///
+/// `shown_rx`: whether the tongue is currently shown. `shutdown_rx`: becomes true when
+/// the daemon is stopping; the cursor is put back before this returns.
+pub async fn run(
+    mut conn_rx: watch::Receiver<ObsConn>,
+    mut shown_rx: watch::Receiver<bool>,
+    mut shutdown_rx: watch::Receiver<bool>,
+    tx: watch::Sender<State>,
+) {
+    // Sources whose cursor we may have hidden (kept across reconnects so they can be
+    // restored even after OBS was restarted).
+    let mut hidden = BTreeSet::new();
     let mut last_error = String::new();
     loop {
+        if *shutdown_rx.borrow() {
+            return;
+        }
         let conn = conn_rx.borrow_and_update().clone();
         if !conn.enabled {
             set_item(&tx, None);
             last_error.clear();
-            if conn_rx.changed().await.is_err() {
-                return;
+            tokio::select! {
+                r = conn_rx.changed() => if r.is_err() { return },
+                _ = shutdown_rx.changed() => return,
             }
             continue;
         }
 
-        let result = tokio::select! {
-            r = session(&conn, &tx) => Some(r),
-            _ = conn_rx.changed() => None, // settings changed: reconnect with the new ones
-        };
+        let result = session(&conn, &mut conn_rx, &mut shown_rx, &mut shutdown_rx, &tx, &mut hidden).await;
         set_item(&tx, None);
-        let Some(Err(e)) = result else { continue };
+        let e = match result {
+            Ok(End::Shutdown) => return,
+            Ok(End::Reconnect) => continue,
+            Err(e) => e,
+        };
 
         // Log each distinct problem once (OBS closed → retries are silent).
         if e != last_error {
@@ -153,6 +187,7 @@ pub async fn run(mut conn_rx: watch::Receiver<ObsConn>, tx: watch::Sender<State>
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(5)) => {}
             r = conn_rx.changed() => if r.is_err() { return },
+            _ = shutdown_rx.changed() => return,
         }
     }
 }
@@ -173,6 +208,8 @@ struct Session {
     next_id: u64,
     /// Events that arrived while waiting for a request's response.
     pending: VecDeque<Value>,
+    /// Sources already reported as failing (each logged once per session).
+    warned: BTreeSet<String>,
 }
 
 impl Session {
@@ -205,7 +242,8 @@ impl Session {
     }
 
     /// Sends a request and waits for its response, queueing events seen meanwhile.
-    async fn request(&mut self, kind: &str, data: Value) -> Result<Value, String> {
+    /// Outer error: the connection failed. Inner error: OBS rejected the request.
+    async fn request_status(&mut self, kind: &str, data: Value) -> Result<Result<Value, String>, String> {
         self.next_id += 1;
         let id = self.next_id.to_string();
         self.send(json!({ "op": 6, "d": { "requestType": kind, "requestId": id, "requestData": data } }))
@@ -216,25 +254,100 @@ impl Session {
                 Some(7) if msg["d"]["requestId"] == id.as_str() => {
                     let status = &msg["d"]["requestStatus"];
                     if status["result"].as_bool() == Some(true) {
-                        return Ok(msg["d"]["responseData"].clone());
+                        return Ok(Ok(msg["d"]["responseData"].clone()));
                     }
-                    return Err(format!(
+                    return Ok(Err(format!(
                         "{kind}: {}",
                         status["comment"].as_str().unwrap_or("request failed")
-                    ));
+                    )));
                 }
                 Some(5) => self.pending.push_back(msg),
                 _ => {}
             }
         }
     }
+
+    /// Like `request_status`, but a rejected request is an error too.
+    async fn request(&mut self, kind: &str, data: Value) -> Result<Value, String> {
+        self.request_status(kind, data).await?
+    }
+
+    /// Makes the cursor hidden exactly in `want` (restoring the others in `hidden`).
+    async fn sync_cursor(&mut self, want: &BTreeSet<String>, hidden: &mut BTreeSet<String>) -> Result<(), String> {
+        let restore: Vec<String> = hidden.difference(want).cloned().collect();
+        for src in restore {
+            self.set_show_cursor(&src, true).await?;
+            hidden.remove(&src); // restored, or the source is gone: nothing left to undo
+        }
+        let hide: Vec<String> = want.difference(hidden).cloned().collect();
+        for src in hide {
+            if self.set_show_cursor(&src, false).await? {
+                hidden.insert(src);
+            }
+        }
+        Ok(())
+    }
+
+    /// Like `sync_cursor`, but sends the setting to every listed or previously hidden
+    /// source, whatever we think its current state is.
+    async fn force_cursor(
+        &mut self,
+        want: &BTreeSet<String>,
+        listed: &[String],
+        hidden: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        let mut all = std::mem::take(hidden);
+        all.extend(listed.iter().cloned());
+        for src in all {
+            let hide = want.contains(&src);
+            if self.set_show_cursor(&src, !hide).await? && hide {
+                hidden.insert(src);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets a source's `ShowCursor`. Ok(false) if OBS rejected it (logged once).
+    async fn set_show_cursor(&mut self, source: &str, show: bool) -> Result<bool, String> {
+        let r = self
+            .request_status(
+                "SetInputSettings",
+                json!({ "inputName": source, "inputSettings": { "ShowCursor": show } }),
+            )
+            .await?;
+        match r {
+            Ok(_) => Ok(true),
+            Err(e) => {
+                if self.warned.insert(source.to_owned()) {
+                    eprintln!("tongue: obs: cannot change the cursor of \"{source}\" ({e}); check [obs] cursor_sources");
+                }
+                Ok(false)
+            }
+        }
+    }
 }
 
-async fn session(conn: &ObsConn, tx: &watch::Sender<State>) -> Result<(), String> {
+/// Which sources should have their cursor hidden right now.
+fn wanted_hidden(conn: &ObsConn, shown: bool) -> BTreeSet<String> {
+    if conn.hide_cursor && shown {
+        conn.cursor_sources.iter().cloned().collect()
+    } else {
+        BTreeSet::new()
+    }
+}
+
+async fn session(
+    conn: &ObsConn,
+    conn_rx: &mut watch::Receiver<ObsConn>,
+    shown_rx: &mut watch::Receiver<bool>,
+    shutdown_rx: &mut watch::Receiver<bool>,
+    tx: &watch::Sender<State>,
+    hidden: &mut BTreeSet<String>,
+) -> Result<End, String> {
     let (ws, _) = tokio_tungstenite::connect_async(conn.url.as_str())
         .await
         .map_err(|e| format!("cannot connect to {}: {e}", conn.url))?;
-    let mut s = Session { ws, next_id: 0, pending: VecDeque::new() };
+    let mut s = Session { ws, next_id: 0, pending: VecDeque::new(), warned: BTreeSet::new() };
 
     // Hello → Identify (with auth if required) → Identified.
     let hello = s.recv().await?;
@@ -258,6 +371,11 @@ async fn session(conn: &ObsConn, tx: &watch::Sender<State>) -> Result<(), String
     }
     eprintln!("tongue: obs: connected, following source \"{}\"", conn.source);
 
+    // OBS remembers "Show cursor" in its scene collection, so after a crash or restart a
+    // source may still be hidden (or shown): set every known source explicitly once.
+    let shown = *shown_rx.borrow_and_update();
+    s.force_cursor(&wanted_hidden(conn, shown), &conn.cursor_sources, hidden).await?;
+
     let scene = s.request("GetCurrentProgramScene", json!({})).await?;
     let mut scene = scene["currentProgramSceneName"]
         .as_str()
@@ -266,10 +384,38 @@ async fn session(conn: &ObsConn, tx: &watch::Sender<State>) -> Result<(), String
         .to_owned();
     let mut item_id = resolve(&mut s, &scene, &conn.source, tx).await?;
 
+    enum Wake {
+        Msg(Value),
+        Shown,
+        Settings,
+        Shutdown,
+    }
     loop {
-        let ev = match s.pending.pop_front() {
-            Some(ev) => ev,
-            None => s.recv().await?,
+        let wake = match s.pending.pop_front() {
+            Some(ev) => Wake::Msg(ev),
+            None => tokio::select! {
+                m = s.recv() => Wake::Msg(m?),
+                r = shown_rx.changed() => if r.is_ok() { Wake::Shown } else { Wake::Shutdown },
+                r = conn_rx.changed() => if r.is_ok() { Wake::Settings } else { Wake::Shutdown },
+                _ = shutdown_rx.changed() => Wake::Shutdown,
+            },
+        };
+        let ev = match wake {
+            Wake::Msg(ev) => ev,
+            Wake::Shown => {
+                let shown = *shown_rx.borrow_and_update();
+                s.sync_cursor(&wanted_hidden(conn, shown), hidden).await?;
+                continue;
+            }
+            // Put the cursor back before leaving; the next session re-applies it.
+            Wake::Settings => {
+                s.sync_cursor(&BTreeSet::new(), hidden).await?;
+                return Ok(End::Reconnect);
+            }
+            Wake::Shutdown => {
+                s.sync_cursor(&BTreeSet::new(), hidden).await?;
+                return Ok(End::Shutdown);
+            }
         };
         if ev["op"].as_u64() != Some(5) {
             continue;

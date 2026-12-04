@@ -135,11 +135,71 @@ Notes:
   OBS on this computer.
 - To turn it off, set `enabled = false`.
 
+### 7. Hide the mouse cursor in the stream (needs step 6)
+
+While the tongue is visible, the daemon switches off the *Show cursor* option of your
+capture sources, so viewers see the tongue instead of the cursor (you still see your
+cursor normally). The cursor comes back automatically when:
+
+- you hide the tongue (`Meta+Ctrl+L`), or it auto-hides in a window (step 8);
+- you set `hide_cursor = false`;
+- the daemon stops (`Ctrl+C`, or `systemctl --user stop tongue`);
+- the daemon reconnects to OBS (it re-applies the right state, also after OBS restarts).
+
+In `[obs]`, list the OBS sources that show your screen or games (exact names):
+
+```toml
+hide_cursor = true
+cursor_sources = ["Screen Capture (PipeWire)"]
+```
+
+Limits:
+
+- If the daemon is killed hard (crash, `kill -9`) while the tongue is visible, OBS keeps
+  the cursor hidden until the daemon runs again (or you tick *Show cursor* in the source).
+- Games that **draw their own cursor** inside the game image can't have it removed.
+- Games that **capture the mouse** (e.g. Minecraft while playing) freeze the cursor
+  position, so the tongue would point at a fixed spot; use `dynamic_windows` (step 8).
+
+### 8. Auto-hide the tongue in some windows
+
+Two lists, both matched against the window's **class** and **title**, ignoring case
+(part of the name is enough):
+
+```toml
+# Always hide the tongue while one of these windows is focused.
+auto_hide_windows = ["hytale"]
+
+# Hide it only while the window hides the mouse cursor: in Minecraft the tongue shows
+# in menus and the inventory, and hides while you play.
+dynamic_windows = ["minecraft"]
+```
+
+When the tongue hides it retracts with its animation and the stream cursor comes back;
+switching to another window brings it back.
+
+`dynamic_windows` watches the cursor through **XWayland**, which is how Minecraft, most
+games and everything under Proton run. It can't see the cursor of native Wayland
+windows (in those the tongue just stays).
+
+To see a window's names, and whether its cursor is visible, run `tongue window` and
+click the window within 5 seconds (for `dynamic_windows`, try it while playing and
+again with the inventory open):
+
+```
+$ tongue window
+Click the window you want (e.g. the game) within 5 seconds...
+5 4 3 2 1
+class:  Minecraft* 26.3
+title:  Minecraft* 26.3 - Singleplayer
+cursor: hidden (the game captured the mouse)
+```
+
 ## Shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Meta+Ctrl+L` | show / hide the tongue |
+| `Meta+Ctrl+L` | show / hide the tongue (and the stream cursor with it, see Setup step 7) |
 | `Meta+Ctrl+O` | set the origin to the current cursor position (saved); with `[obs]` on, sets `mouth` instead |
 
 Rebind them in *System Settings → Keyboard → Shortcuts → KWin* ("Tongue: …").
@@ -163,6 +223,8 @@ wobble = true           # the tongue body sways a little after fast moves
 wobble_strength = 0.5   # bounce: 0.0 = sways without bouncing … 1.0 = bouncy
 smooth = 1.0            # how softly the body follows: 1.0 = soft … 0.0 = instant
 monitor_offset = [0, 0] # top-left of the recorded monitor in global coordinates
+auto_hide_windows = []  # always hide the tongue in these windows (step 8)
+dynamic_windows = []    # hide it in these windows only while they hide the cursor
 
 [obs]                   # optional, see Setup step 6
 enabled = false
@@ -170,6 +232,8 @@ url = "ws://127.0.0.1:4455"
 password = ""
 source = "Veadotube"    # exact name of the character source in OBS
 mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
+hide_cursor = true      # hide the cursor in the stream while the tongue is visible
+cursor_sources = ["Screen Capture (PipeWire)"]  # sources whose cursor is hidden
 ```
 
 - `scale` is purely a style choice: bigger = chunkier pixels and a thicker tongue
@@ -201,6 +265,7 @@ mouth = [128, 180]      # mouth in the source's own pixels (Meta+Ctrl+O sets it)
 ```sh
 tongue                  # run the daemon
 tongue origin <x> <y>   # set the origin in the config (a running daemon picks it up)
+tongue window           # show a window's class, title and cursor state (step 8)
 tongue help
 ```
 
@@ -213,6 +278,12 @@ Service `dev.tongue.Daemon`, object `/dev/tongue`, interface `dev.tongue.Daemon`
 | `SetCursor(dd)` | global cursor position (doubles: KWin's QML `DBusCall` sends JS numbers as `d`) |
 | `Toggle()` | show / hide the tongue |
 | `Calibrate()` | set the origin (or the OBS `mouth`) to the last cursor position and save it |
+| `SetActiveWindow(ss)` | focused window class and title (sent by the KWin script) |
+| `ActiveWindow() → (ss)` | the last focused window class and title |
+| `CursorVisible() → b` | whether the XWayland cursor is visible right now |
+
+Only one daemon can run: a second one exits with *another tongue daemon is already
+running*.
 
 ```sh
 busctl --user call dev.tongue.Daemon /dev/tongue dev.tongue.Daemon Toggle
