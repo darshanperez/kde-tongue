@@ -50,6 +50,9 @@ struct State {
     visible: bool,
     scale: f64,
     color: String,
+    shading: bool,
+    shade_color: String,
+    shade_width: u32,
     style: Style,
     max_length: u32,
     hide_when_near: u32,
@@ -123,6 +126,9 @@ impl State {
             visible: true,
             scale: 1.0,
             color: String::new(),
+            shading: false,
+            shade_color: String::new(),
+            shade_width: 1,
             style: Style::Default,
             max_length: 0,
             hide_when_near: 0,
@@ -157,6 +163,9 @@ impl State {
         self.obs_mouth = cfg.obs.mouth;
         self.scale = if cfg.scale > 0.0 { cfg.scale } else { 1.0 };
         self.color.clone_from(&cfg.color);
+        self.shading = cfg.shading;
+        self.shade_color.clone_from(&cfg.shade_color);
+        self.shade_width = cfg.shade_width.min(4);
         self.style = cfg.style;
         self.max_length = cfg.max_length;
         self.hide_when_near = cfg.hide_when_near;

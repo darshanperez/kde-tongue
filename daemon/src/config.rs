@@ -26,8 +26,20 @@ port = 7878
 # thicker tongue (the brush is always 5x5 tongue pixels). Decimals are allowed.
 scale = 3
 
-# Tongue color.
+# Tongue color (its shadow tone when shading is on).
 color = "#a7547e"
+
+# Two-tone shading, lit from the top-left like the character: the tongue gets this
+# lighter color, with a 1-pixel rim of `color` on its bottom-right side.
+# The default was computed from the character's own colors: the same lightness,
+# saturation and hue step (in OKLCH) as from its shadow #b199db to its body #d5aee9,
+# applied to #a7547e.
+shading = true
+shade_color = "#c36c84"
+
+# Thickness of the dark rim, in tongue pixels (the tongue is 5 thick):
+# 1 = thin, 2 = thicker shadow, 3 = heavy shadow, 0 = no rim.
+shade_width = 1
 
 # Tongue shape:
 #   "default"  smooth S curve: dips below the mouth and arches over the cursor
@@ -179,6 +191,9 @@ pub struct Config {
     pub scale: f64,
     pub origin: [i32; 2],
     pub color: String,
+    pub shading: bool,
+    pub shade_color: String,
+    pub shade_width: u32,
     pub style: Style,
     pub max_length: u32,
     pub hide_when_near: u32,
@@ -202,6 +217,9 @@ impl Default for Config {
             scale: 3.0,
             origin: [1750, 880],
             color: "#a7547e".into(),
+            shading: true,
+            shade_color: "#c36c84".into(),
+            shade_width: 1,
             style: Style::Default,
             max_length: 0,
             hide_when_near: 6,
