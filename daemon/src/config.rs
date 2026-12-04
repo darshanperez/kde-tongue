@@ -92,10 +92,10 @@ smooth = 1.0
 # Example: auto_hide_windows = ["minecraft", "hytale"]
 auto_hide_windows = []
 
-# Like auto_hide_windows, but the tongue only hides while the window hides the
-# mouse cursor: e.g. in Minecraft it shows in menus and the inventory, and hides
-# while you play. Matched the same way. Works with games that run through XWayland
-# (most games, and everything under Proton).
+# Like auto_hide_windows, but the tongue only hides while the game captures the
+# mouse: e.g. in Minecraft it shows in menus and the inventory, and hides while you
+# play. Matched the same way. "Captured" means the cursor is pinned at the center of
+# the window, or invisible (XWayland games).
 # Example: dynamic_windows = ["minecraft"]
 dynamic_windows = []
 

@@ -170,17 +170,25 @@ Two lists, both matched against the window's **class** and **title**, ignoring c
 # Always hide the tongue while one of these windows is focused.
 auto_hide_windows = ["hytale"]
 
-# Hide it only while the window hides the mouse cursor: in Minecraft the tongue shows
-# in menus and the inventory, and hides while you play.
+# Hide it only while the game captures the mouse: in Minecraft the tongue shows in
+# menus and the inventory, and hides while you play.
 dynamic_windows = ["minecraft"]
 ```
 
 When the tongue hides it retracts with its animation and the stream cursor comes back;
 switching to another window brings it back.
 
-`dynamic_windows` watches the cursor through **XWayland**, which is how Minecraft, most
-games and everything under Proton run. It can't see the cursor of native Wayland
-windows (in those the tongue just stays).
+`dynamic_windows` decides "the game captured the mouse" with two signals:
+
+- **The cursor is pinned at the center of the window** (within 2 px). Games that
+  capture the mouse lock it there; this is what works for Minecraft. When you open the
+  inventory Minecraft also puts the cursor at the center, so the tongue appears as soon
+  as you move the mouse.
+- **The cursor became invisible** in XWayland (games that hide it with a transparent
+  cursor image).
+
+If you leave the cursor exactly on the window's center in a menu, the tongue hides
+until you move it.
 
 To see a window's names, and whether its cursor is visible, run `tongue window` and
 click the window within 5 seconds (for `dynamic_windows`, try it while playing and
@@ -192,8 +200,11 @@ Click the window you want (e.g. the game) within 5 seconds...
 5 4 3 2 1
 class:  Minecraft* 26.3
 title:  Minecraft* 26.3 - Singleplayer
-cursor: hidden (the game captured the mouse)
+cursor: captured by the game (hidden or pinned at the window center)
 ```
+
+To see what XWayland reports about the cursor while you play (for checking a new game),
+run `tongue debug-cursor` and press `Ctrl+C` when done.
 
 ## Shortcuts
 
@@ -266,6 +277,7 @@ cursor_sources = ["Screen Capture (PipeWire)"]  # sources whose cursor is hidden
 tongue                  # run the daemon
 tongue origin <x> <y>   # set the origin in the config (a running daemon picks it up)
 tongue window           # show a window's class, title and cursor state (step 8)
+tongue debug-cursor     # print every XWayland cursor change (checking a game)
 tongue help
 ```
 
@@ -280,7 +292,8 @@ Service `dev.tongue.Daemon`, object `/dev/tongue`, interface `dev.tongue.Daemon`
 | `Calibrate()` | set the origin (or the OBS `mouth`) to the last cursor position and save it |
 | `SetActiveWindow(ss)` | focused window class and title (sent by the KWin script) |
 | `ActiveWindow() → (ss)` | the last focused window class and title |
-| `CursorVisible() → b` | whether the XWayland cursor is visible right now |
+| `SetWindowGeometry(dddd)` | focused window content area x, y, width, height (sent by the KWin script) |
+| `CursorVisible() → b` | false while a game seems to have captured the mouse |
 
 Only one daemon can run: a second one exits with *another tongue daemon is already
 running*.
